@@ -58,5 +58,9 @@
 	<string>atterm uses your photo library to attach an image to a remote session.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>atterm saves photos you take into your library so you can re-attach them later.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>AT Term uses on-device speech recognition when you hold the microphone button.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>AT Term uses the microphone only while you hold the voice input button.</string>
 </dict>
 </plist>

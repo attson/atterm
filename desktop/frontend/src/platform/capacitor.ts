@@ -1,7 +1,7 @@
 import type { Platform, RelayConfig, RelayMe, RemoteSession, SessionSummary } from './types'
 import type { QuickTemplate, Snippet } from '../lib/templates'
 import type { AuxKey } from '../lib/auxKeys'
-import { CapacitorHttp } from '@capacitor/core'
+import { CapacitorHttp, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 import { Keyboard } from '@capacitor/keyboard'
 import { secureStorage } from './secureStorage'
 import { notifyLocalChange } from '../lib/prefsSync.capacitor'
@@ -27,6 +27,15 @@ import { NativeServicePreview } from './servicePreviewNative'
 import { createPeerClientBridge } from '../lib/peer/clientBridge'
 import { createSecurePeerStateStore } from '../lib/peer/clientState'
 import { loadOrCreateCapacitorPeerIdentity } from './capacitorPeerIdentity'
+import {
+  DEFAULT_VOICE_PREFERENCES,
+  normalizeVoicePreferences,
+  type VoiceBridge,
+  type VoiceCapabilities,
+  type VoiceErrorCode,
+  type VoiceRecognitionEvent,
+  type VoiceSpeakRequest,
+} from '../lib/voiceTypes'
 
 const STORAGE_KEY = 'atterm.relay.session'
 const PASSWORD_KEY = 'atterm.relay.password'
@@ -35,6 +44,132 @@ const TEMPLATES_KEY = 'atterm.templates'
 const SYNCED_TEMPLATES_KEY = 'atterm.quick_templates.value'
 const SYNCED_SNIPPETS_KEY = 'atterm.snippets.value'
 const AUXKEYS_KEY = 'atterm.auxkeys'
+const VOICE_PREFERENCES_KEY = 'atterm.voice.preferences.v1'
+
+interface NativeVoiceRecognitionEvent {
+  request_id?: string
+  type?: string
+  text?: string
+  error_code?: string
+}
+
+interface AttermVoicePlugin {
+  capabilities(): Promise<VoiceCapabilities>
+  startRecognition(options: { request_id: string; locale: string }): Promise<void>
+  stopRecognition(options: { request_id: string }): Promise<void>
+  cancelRecognition(options: { request_id: string }): Promise<void>
+  speak(request: VoiceSpeakRequest): Promise<void>
+  stopSpeaking(): Promise<void>
+  addListener(
+    eventName: 'recognitionEvent',
+    listener: (event: NativeVoiceRecognitionEvent) => void,
+  ): Promise<PluginListenerHandle>
+}
+
+const voiceErrorCodes = new Set<VoiceErrorCode>([
+  'permission-denied',
+  'permission-restricted',
+  'recognizer-unavailable',
+  'locale-unavailable',
+  'microphone-busy',
+  'no-speech',
+  'interrupted',
+  'internal',
+])
+
+let voicePlugin: AttermVoicePlugin | undefined
+let voiceRequestSequence = 0
+
+function nativeVoice(): AttermVoicePlugin {
+  if (!voicePlugin) voicePlugin = registerPlugin<AttermVoicePlugin>('AttermVoice')
+  return voicePlugin
+}
+
+function nextVoiceRequestID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  voiceRequestSequence++
+  return `voice-${Date.now()}-${voiceRequestSequence}`
+}
+
+function normalizedNativeVoiceEvent(event: NativeVoiceRecognitionEvent): VoiceRecognitionEvent | undefined {
+  switch (event.type) {
+    case 'partial': return { type: 'partial', text: event.text ?? '' }
+    case 'final': return { type: 'final', text: event.text ?? '' }
+    case 'ended': return { type: 'ended' }
+    case 'error': return {
+      type: 'error',
+      code: voiceErrorCodes.has(event.error_code as VoiceErrorCode)
+        ? event.error_code as VoiceErrorCode
+        : 'internal',
+    }
+    default: return undefined
+  }
+}
+
+function createVoiceBridge(): VoiceBridge {
+  return {
+    capabilities: () => nativeVoice().capabilities(),
+    async loadPreferences() {
+      try {
+        const raw = localStorage.getItem(VOICE_PREFERENCES_KEY)
+        return normalizeVoicePreferences(raw ? JSON.parse(raw) : DEFAULT_VOICE_PREFERENCES)
+      } catch {
+        return { ...DEFAULT_VOICE_PREFERENCES }
+      }
+    },
+    async savePreferences(value) {
+      localStorage.setItem(VOICE_PREFERENCES_KEY, JSON.stringify(normalizeVoicePreferences(value)))
+    },
+    async startRecognition(options, onEvent) {
+      const plugin = nativeVoice()
+      const requestID = nextVoiceRequestID()
+      let listening = true
+      let stopCalled = false
+      let cancelCalled = false
+      let handle: PluginListenerHandle | undefined
+
+      const cleanup = (): void => {
+        if (!listening) return
+        listening = false
+        const current = handle
+        handle = undefined
+        if (current) void current.remove().catch(() => undefined)
+      }
+
+      handle = await plugin.addListener('recognitionEvent', (event) => {
+        if (!listening || event?.request_id !== requestID) return
+        const normalized = normalizedNativeVoiceEvent(event)
+        if (!normalized) return
+        if (normalized.type === 'final' || normalized.type === 'ended' || normalized.type === 'error') cleanup()
+        onEvent(normalized)
+      })
+      try {
+        await plugin.startRecognition({ request_id: requestID, locale: options.locale })
+      } catch (error) {
+        cleanup()
+        throw error
+      }
+
+      return {
+        async stop() {
+          if (stopCalled) return
+          stopCalled = true
+          await plugin.stopRecognition({ request_id: requestID })
+        },
+        async cancel() {
+          if (cancelCalled) return
+          cancelCalled = true
+          cleanup()
+          await plugin.cancelRecognition({ request_id: requestID })
+        },
+      }
+    },
+    speak: (request) => nativeVoice().speak(request),
+    stopSpeaking: () => nativeVoice().stopSpeaking(),
+  }
+}
 
 // Shared base64 helpers for the OPAQUE / wrap envelope bytes. Same
 // conventions as web/src/shared/api/auth.ts so a wrap sealed on web
@@ -313,6 +448,7 @@ export function createCapacitorPlatform(): Platform {
     loadIdentity: () => loadOrCreateCapacitorPeerIdentity(secureStorage),
     store: createSecurePeerStateStore('atterm.peer.client-state.v1', secureStorage),
   })
+  const voice = createVoiceBridge()
   return {
     caps: {
       localPty: false,
@@ -714,6 +850,7 @@ export function createCapacitorPlatform(): Platform {
       // window* + pickLogFilePath omitted — desktop-only
     },
     events: createEventBus(),
+    voice,
     templates: {
       load: async () => {
         if (typeof localStorage === 'undefined') return []

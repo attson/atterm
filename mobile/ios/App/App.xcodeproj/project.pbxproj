@@ -18,6 +18,7 @@
 		A77E330000000000000000B1 /* AttermSecureStoragePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77E330000000000000000F1 /* AttermSecureStoragePlugin.swift */; };
 		A77E330000000000000000B2 /* AttermQRScannerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77E330000000000000000F2 /* AttermQRScannerPlugin.swift */; };
 		A77E330000000000000000B4 /* AttermServicePreviewPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77E330000000000000000F4 /* AttermServicePreviewPlugin.swift */; };
+		A77E330000000000000000B5 /* AttermVoicePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77E330000000000000000F5 /* AttermVoicePlugin.swift */; };
 		A77E330000000000000000B3 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77E330000000000000000F3 /* MainViewController.swift */; };
 /* End PBXBuildFile section */
 
@@ -35,6 +36,7 @@
 		A77E330000000000000000F1 /* AttermSecureStoragePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttermSecureStoragePlugin.swift; sourceTree = "<group>"; };
 		A77E330000000000000000F2 /* AttermQRScannerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttermQRScannerPlugin.swift; sourceTree = "<group>"; };
 		A77E330000000000000000F4 /* AttermServicePreviewPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttermServicePreviewPlugin.swift; sourceTree = "<group>"; };
+		A77E330000000000000000F5 /* AttermVoicePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttermVoicePlugin.swift; sourceTree = "<group>"; };
 		A77E330000000000000000F3 /* MainViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -90,6 +92,7 @@
 				A77E330000000000000000A2 /* AttermSecureStorage */,
 				A77E330000000000000000A3 /* AttermQRScanner */,
 				A77E330000000000000000A4 /* AttermServicePreview */,
+				A77E330000000000000000A5 /* AttermVoice */,
 			);
 			path = Plugins;
 			sourceTree = "<group>";
@@ -116,6 +119,14 @@
 				A77E330000000000000000F4 /* AttermServicePreviewPlugin.swift */,
 			);
 			path = AttermServicePreview;
+			sourceTree = "<group>";
+		};
+		A77E330000000000000000A5 /* AttermVoice */ = {
+			isa = PBXGroup;
+			children = (
+				A77E330000000000000000F5 /* AttermVoicePlugin.swift */,
+			);
+			path = AttermVoice;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -204,6 +215,7 @@
 				A77E330000000000000000B1 /* AttermSecureStoragePlugin.swift in Sources */,
 				A77E330000000000000000B2 /* AttermQRScannerPlugin.swift in Sources */,
 				A77E330000000000000000B4 /* AttermServicePreviewPlugin.swift in Sources */,
+				A77E330000000000000000B5 /* AttermVoicePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

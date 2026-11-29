@@ -1,5 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
+const nativeVoice = vi.hoisted(() => ({
+  capabilities: vi.fn(),
+  startRecognition: vi.fn(),
+  stopRecognition: vi.fn(),
+  cancelRecognition: vi.fn(),
+  speak: vi.fn(),
+  stopSpeaking: vi.fn(),
+  addListener: vi.fn(),
+}))
+
 // The OPAQUE protocol runs in the bytemare WASM client (browser/WebView-only
 // loader); stub it so these tests exercise capacitor.ts's HTTP/endpoint wiring
 // and error mapping without a real wasm instance. Real protocol interop is
@@ -20,7 +30,13 @@ vi.mock('../../lib/opaqueWasm', () => ({
 // Keychain plugin registration depends on them.
 vi.mock('@capacitor/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@capacitor/core')>()
-  return { ...actual, CapacitorHttp: { post: vi.fn() } }
+  return {
+    ...actual,
+    CapacitorHttp: { post: vi.fn() },
+    registerPlugin: vi.fn((name: string) => (
+      name === 'AttermVoice' ? nativeVoice : actual.registerPlugin(name)
+    )),
+  }
 })
 
 vi.mock('../servicePreviewNative', () => ({
@@ -30,7 +46,7 @@ vi.mock('../servicePreviewNative', () => ({
   },
 }))
 
-import { CapacitorHttp } from '@capacitor/core'
+import { CapacitorHttp, registerPlugin } from '@capacitor/core'
 import { createCapacitorPlatform } from '../capacitor'
 import { NativeServicePreview } from '../servicePreviewNative'
 import { secureStorage } from '../secureStorage'
@@ -42,6 +58,18 @@ describe('createCapacitorPlatform', () => {
     await secureStorage.remove('atterm.relay.session')
     vi.restoreAllMocks()
     vi.clearAllMocks()
+    nativeVoice.capabilities.mockResolvedValue({
+      recognition: true,
+      synthesis: true,
+      onDeviceRecognition: true,
+      recognitionLocales: ['en-US'],
+      synthesisVoices: [{ id: 'voice-1', name: 'Voice', locale: 'en-US', default: true }],
+    })
+    nativeVoice.startRecognition.mockResolvedValue(undefined)
+    nativeVoice.stopRecognition.mockResolvedValue(undefined)
+    nativeVoice.cancelRecognition.mockResolvedValue(undefined)
+    nativeVoice.speak.mockResolvedValue(undefined)
+    nativeVoice.stopSpeaking.mockResolvedValue(undefined)
   })
 
   it('caps disables all desktop-only flags', () => {
@@ -63,6 +91,67 @@ describe('createCapacitorPlatform', () => {
     const p = createCapacitorPlatform()
     expect(p.updater).toBeUndefined()
     expect(p.pluginHost).toBeUndefined()
+  })
+
+  it('persists normalized voice preferences locally and delegates capabilities', async () => {
+    const voice = createCapacitorPlatform().voice!
+    await expect(voice.capabilities()).resolves.toEqual(expect.objectContaining({
+      recognition: true,
+      synthesis: true,
+      onDeviceRecognition: true,
+    }))
+    expect(registerPlugin).toHaveBeenCalledWith('AttermVoice')
+
+    const defaults = await voice.loadPreferences()
+    expect(defaults).toMatchObject({ announcementsEnabled: false, onlyWhenUnfocused: true, synthesisRate: 1 })
+    await voice.savePreferences({ ...defaults, announcementsEnabled: true, synthesisRate: 99 })
+    expect(JSON.parse(localStorage.getItem('atterm.voice.preferences.v1')!)).toMatchObject({
+      announcementsEnabled: true,
+      synthesisRate: 2,
+    })
+  })
+
+  it('filters native recognition events by request id and cleans up on final', async () => {
+    let listener: ((event: Record<string, unknown>) => void) | undefined
+    const remove = vi.fn().mockResolvedValue(undefined)
+    nativeVoice.addListener.mockImplementation(async (_name, handler) => {
+      listener = handler
+      return { remove }
+    })
+    const onEvent = vi.fn()
+    const session = await createCapacitorPlatform().voice!.startRecognition({ locale: 'zh-CN' }, onEvent)
+    const requestID = nativeVoice.startRecognition.mock.calls[0]![0].request_id
+
+    listener?.({ request_id: 'stale', type: 'partial', text: 'ignored' })
+    expect(onEvent).not.toHaveBeenCalled()
+    listener?.({ request_id: requestID, type: 'partial', text: 'git status' })
+    expect(onEvent).toHaveBeenLastCalledWith({ type: 'partial', text: 'git status' })
+    listener?.({ request_id: requestID, type: 'final', text: 'git status' })
+    expect(onEvent).toHaveBeenLastCalledWith({ type: 'final', text: 'git status' })
+    expect(remove).toHaveBeenCalledOnce()
+
+    await session.stop()
+    expect(nativeVoice.stopRecognition).toHaveBeenCalledWith({ request_id: requestID })
+  })
+
+  it('normalizes native recognition errors and cancel removes the listener once', async () => {
+    let listener: ((event: Record<string, unknown>) => void) | undefined
+    const remove = vi.fn().mockResolvedValue(undefined)
+    nativeVoice.addListener.mockImplementation(async (_name, handler) => {
+      listener = handler
+      return { remove }
+    })
+    const onEvent = vi.fn()
+    const session = await createCapacitorPlatform().voice!.startRecognition({ locale: '' }, onEvent)
+    const requestID = nativeVoice.startRecognition.mock.calls[0]![0].request_id
+
+    listener?.({ request_id: requestID, type: 'error', error_code: 'platform-secret' })
+    expect(onEvent).toHaveBeenCalledWith({ type: 'error', code: 'internal' })
+    await session.cancel()
+    await session.cancel()
+    expect(remove).toHaveBeenCalledOnce()
+    expect(nativeVoice.cancelRecognition).toHaveBeenCalledOnce()
+    expect(nativeVoice.cancelRecognition).toHaveBeenCalledWith({ request_id: requestID })
   })
 
   it('omits window control + log-file system methods', () => {

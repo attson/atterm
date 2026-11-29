@@ -26,6 +26,7 @@ describe('web platform', () => {
     expect(p.caps.systemClipboard).toBe(true)
     expect(p.caps.fileDialog).toBe(true)
     expect(p.caps.capacitor).toBe(false)
+    expect(p.voice).toBeUndefined()
   })
 
   describe('relay + sessions bridges', () => {

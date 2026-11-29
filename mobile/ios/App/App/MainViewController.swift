@@ -10,5 +10,6 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(AttermSecureStoragePlugin())
         bridge?.registerPluginInstance(AttermQRScannerPlugin())
         bridge?.registerPluginInstance(AttermServicePreviewPlugin())
+        bridge?.registerPluginInstance(AttermVoicePlugin())
     }
 }

@@ -457,6 +457,9 @@ type App struct {
 	startupFatalMu sync.RWMutex
 	startupFatal   StartupError
 
+	voiceMu sync.Mutex
+	voice   *voiceService
+
 	// eventsEmitter is the Wails EventsEmit function used to push events
 	// to the frontend. Defaults to wailsruntime.EventsEmit in NewApp;
 	// tests substitute a no-op so they don't crash on wailsruntime's
@@ -518,6 +521,7 @@ func NewApp(cfgStore *configStore, logger *loggingManager) *App {
 		eventsEmitter:   wailsruntime.EventsEmit,
 		windowActivator: activateMainWindow,
 	}
+	a.voice = newVoiceService(newVoiceBackend(), a.emitVoiceRecognitionEvent)
 	a.snippetDialer = a.dialSnippetConn
 	a.fileTransferManager()
 	a.updater = newUpdater(updaterConfig{

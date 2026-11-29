@@ -79,6 +79,7 @@ async function testVoice(): Promise<void> {
   testing.value = true
   error.value = ''
   try {
+    await platform.voice.stopSpeaking()
     await platform.voice.speak({
       id: 'settings-test',
       text: t('voice.settings.testPhrase'),

@@ -29,6 +29,8 @@ export function CancelSnippetRun(arg1:string):Promise<void>;
 
 export function CancelTermiusImport(arg1:string):Promise<void>;
 
+export function CancelVoiceRecognition(arg1:string):Promise<void>;
+
 export function CheckUpdate():Promise<void>;
 
 export function ClearPromptHistory():Promise<void>;
@@ -200,6 +202,10 @@ export function GetUpdateState():Promise<main.UpdateState>;
 export function GetUplinkHealth():Promise<connhealth.Snapshot>;
 
 export function GetUserHomeDir():Promise<string>;
+
+export function GetVoiceCapabilities():Promise<main.VoiceCapabilities>;
+
+export function GetVoicePreferences():Promise<main.VoicePreferences>;
 
 export function GetWebglRendererEnabled():Promise<boolean>;
 
@@ -431,11 +437,15 @@ export function SetUpdateGHProxyURL(arg1:string):Promise<void>;
 
 export function SetUplinkPaused(arg1:boolean):Promise<void>;
 
+export function SetVoicePreferences(arg1:main.VoicePreferences):Promise<void>;
+
 export function SetWebglRendererEnabled(arg1:boolean):Promise<void>;
 
 export function ShowNotification(arg1:string,arg2:string):Promise<void>;
 
 export function SignOutOtherRelaySessions():Promise<main.SignOutOthersResult>;
+
+export function SpeakVoice(arg1:main.VoiceSpeakRequest):Promise<void>;
 
 export function StartDownload():Promise<void>;
 
@@ -453,6 +463,8 @@ export function StartPeerQuickTunnel():Promise<main.PeerQuickTunnelStatus>;
 
 export function StartServicePreview(arg1:main.ServicePreviewStartRequest):Promise<main.ServicePreviewStartResponse>;
 
+export function StartVoiceRecognition(arg1:string,arg2:string):Promise<void>;
+
 export function StartWidget():Promise<void>;
 
 export function StopForward(arg1:string,arg2:string):Promise<void>;
@@ -464,6 +476,10 @@ export function StopPeerNativeDirect(arg1:string):Promise<void>;
 export function StopPeerQuickTunnel():Promise<void>;
 
 export function StopServicePreview(arg1:string):Promise<void>;
+
+export function StopVoiceRecognition(arg1:string):Promise<void>;
+
+export function StopVoiceSpeaking():Promise<void>;
 
 export function StopWidget():Promise<void>;
 

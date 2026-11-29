@@ -79,6 +79,7 @@ export type {
   VersionLine,
 } from "./api/_bindings";
 import { errText, logDebug } from "./log";
+import type { VoiceCapabilities, VoicePreferences, VoiceSpeakRequest } from "./voiceTypes";
 export { __setBindingsForTest } from "./api/_bindings";
 
 export * from "./api/relay";
@@ -401,6 +402,38 @@ export function getCommandNotifyThresholdSeconds(): Promise<number> {
 
 export function setCommandNotifyThresholdSeconds(seconds: number): Promise<void> {
   return bindings().SetCommandNotifyThresholdSeconds(seconds);
+}
+
+export function getVoiceCapabilities(): Promise<VoiceCapabilities> {
+  return bindings().GetVoiceCapabilities();
+}
+
+export function getVoicePreferences(): Promise<VoicePreferences> {
+  return bindings().GetVoicePreferences();
+}
+
+export function setVoicePreferences(preferences: VoicePreferences): Promise<void> {
+  return bindings().SetVoicePreferences(preferences);
+}
+
+export function startVoiceRecognition(requestID: string, locale: string): Promise<void> {
+  return bindings().StartVoiceRecognition(requestID, locale);
+}
+
+export function stopVoiceRecognition(requestID: string): Promise<void> {
+  return bindings().StopVoiceRecognition(requestID);
+}
+
+export function cancelVoiceRecognition(requestID: string): Promise<void> {
+  return bindings().CancelVoiceRecognition(requestID);
+}
+
+export function speakVoice(request: VoiceSpeakRequest): Promise<void> {
+  return bindings().SpeakVoice(request);
+}
+
+export function stopVoiceSpeaking(): Promise<void> {
+  return bindings().StopVoiceSpeaking();
 }
 
 export function getUserHomeDir(): Promise<string> {

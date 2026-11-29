@@ -50,6 +50,10 @@ export function CancelTermiusImport(arg1) {
   return window['go']['main']['App']['CancelTermiusImport'](arg1);
 }
 
+export function CancelVoiceRecognition(arg1) {
+  return window['go']['main']['App']['CancelVoiceRecognition'](arg1);
+}
+
 export function CheckUpdate() {
   return window['go']['main']['App']['CheckUpdate']();
 }
@@ -392,6 +396,14 @@ export function GetUplinkHealth() {
 
 export function GetUserHomeDir() {
   return window['go']['main']['App']['GetUserHomeDir']();
+}
+
+export function GetVoiceCapabilities() {
+  return window['go']['main']['App']['GetVoiceCapabilities']();
+}
+
+export function GetVoicePreferences() {
+  return window['go']['main']['App']['GetVoicePreferences']();
 }
 
 export function GetWebglRendererEnabled() {
@@ -854,6 +866,10 @@ export function SetUplinkPaused(arg1) {
   return window['go']['main']['App']['SetUplinkPaused'](arg1);
 }
 
+export function SetVoicePreferences(arg1) {
+  return window['go']['main']['App']['SetVoicePreferences'](arg1);
+}
+
 export function SetWebglRendererEnabled(arg1) {
   return window['go']['main']['App']['SetWebglRendererEnabled'](arg1);
 }
@@ -864,6 +880,10 @@ export function ShowNotification(arg1, arg2) {
 
 export function SignOutOtherRelaySessions() {
   return window['go']['main']['App']['SignOutOtherRelaySessions']();
+}
+
+export function SpeakVoice(arg1) {
+  return window['go']['main']['App']['SpeakVoice'](arg1);
 }
 
 export function StartDownload() {
@@ -898,6 +918,10 @@ export function StartServicePreview(arg1) {
   return window['go']['main']['App']['StartServicePreview'](arg1);
 }
 
+export function StartVoiceRecognition(arg1, arg2) {
+  return window['go']['main']['App']['StartVoiceRecognition'](arg1, arg2);
+}
+
 export function StartWidget() {
   return window['go']['main']['App']['StartWidget']();
 }
@@ -920,6 +944,14 @@ export function StopPeerQuickTunnel() {
 
 export function StopServicePreview(arg1) {
   return window['go']['main']['App']['StopServicePreview'](arg1);
+}
+
+export function StopVoiceRecognition(arg1) {
+  return window['go']['main']['App']['StopVoiceRecognition'](arg1);
+}
+
+export function StopVoiceSpeaking() {
+  return window['go']['main']['App']['StopVoiceSpeaking']();
 }
 
 export function StopWidget() {

@@ -39,6 +39,30 @@ vi.mock('../../lib/api', () => ({
   }),
   setPromptHistoryEnabled: vi.fn().mockResolvedValue(undefined),
   clearPromptHistory: vi.fn().mockResolvedValue(undefined),
+  getVoiceCapabilities: vi.fn().mockResolvedValue({
+    recognition: true,
+    synthesis: true,
+    onDeviceRecognition: true,
+    recognitionLocales: ['en-US'],
+    synthesisVoices: [{ id: 'voice-1', name: 'Voice', locale: 'en-US', default: true }],
+  }),
+  getVoicePreferences: vi.fn().mockResolvedValue({
+    announcementsEnabled: false,
+    announceWaitingInput: true,
+    announceCompleted: true,
+    announceFailed: true,
+    onlyWhenUnfocused: true,
+    recognitionLocale: '',
+    synthesisLocale: '',
+    synthesisVoiceId: '',
+    synthesisRate: 1,
+  }),
+  setVoicePreferences: vi.fn().mockResolvedValue(undefined),
+  startVoiceRecognition: vi.fn().mockResolvedValue(undefined),
+  stopVoiceRecognition: vi.fn().mockResolvedValue(undefined),
+  cancelVoiceRecognition: vi.fn().mockResolvedValue(undefined),
+  speakVoice: vi.fn().mockResolvedValue(undefined),
+  stopVoiceSpeaking: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('../../../wailsjs/runtime/runtime', () => ({
@@ -120,7 +144,17 @@ vi.mock('../../../wailsjs/go/main/PluginFS', () => ({
 }))
 
 import { createWailsPlatform } from '../wails'
-import { setPauseRemoteSubscriptionsInBackground } from '../../lib/api'
+import {
+  cancelVoiceRecognition,
+  getVoiceCapabilities,
+  getVoicePreferences,
+  setPauseRemoteSubscriptionsInBackground,
+  setVoicePreferences,
+  speakVoice,
+  startVoiceRecognition,
+  stopVoiceRecognition,
+  stopVoiceSpeaking,
+} from '../../lib/api'
 import { WindowMinimise, WindowShow, WindowUnminimise, Environment, BrowserOpenURL, ClipboardSetText, EventsOn, EventsEmit, OnFileDrop, OnFileDropOff } from '../../../wailsjs/runtime/runtime'
 import {
   AcceptPendingPeerConfig,
@@ -317,6 +351,71 @@ describe('createWailsPlatform', () => {
     const env = await p.system.getEnvironment()
     expect(Environment).toHaveBeenCalledOnce()
     expect(env).toEqual({ platform: 'darwin', arch: 'arm64', buildType: 'production' })
+  })
+
+  it('voice bridge delegates capabilities, preferences, and synthesis to native bindings', async () => {
+    const voice = createWailsPlatform().voice!
+    const preferences = await voice.loadPreferences()
+
+    await expect(voice.capabilities()).resolves.toEqual(expect.objectContaining({
+      recognition: true,
+      synthesis: true,
+      onDeviceRecognition: true,
+    }))
+    expect(getVoiceCapabilities).toHaveBeenCalledOnce()
+    expect(getVoicePreferences).toHaveBeenCalledOnce()
+
+    await voice.savePreferences({ ...preferences, announcementsEnabled: true })
+    expect(setVoicePreferences).toHaveBeenCalledWith({ ...preferences, announcementsEnabled: true })
+
+    await voice.speak({ id: 'state-1', text: 'completed', locale: 'en-US', rate: 1 })
+    expect(speakVoice).toHaveBeenCalledWith({ id: 'state-1', text: 'completed', locale: 'en-US', rate: 1 })
+    await voice.stopSpeaking()
+    expect(stopVoiceSpeaking).toHaveBeenCalledOnce()
+  })
+
+  it('voice recognition filters request ids and removes its listener after final', async () => {
+    const platform = createWailsPlatform()
+    const off = vi.fn()
+    vi.mocked(EventsOn).mockReturnValueOnce(off)
+    const onEvent = vi.fn()
+    const session = await platform.voice!.startRecognition({ locale: 'zh-CN' }, onEvent)
+
+    const [requestID, locale] = vi.mocked(startVoiceRecognition).mock.calls.at(-1)!
+    expect(requestID).toEqual(expect.any(String))
+    expect(locale).toBe('zh-CN')
+    const recognitionCall = vi.mocked(EventsOn).mock.calls.findLast(([name]) => name === 'voice:recognition')
+    expect(recognitionCall).toBeDefined()
+    const nativeEvent = recognitionCall![1]
+
+    nativeEvent({ request_id: 'older-request', type: 'partial', text: 'ignored' })
+    expect(onEvent).not.toHaveBeenCalled()
+    nativeEvent({ request_id: requestID, type: 'partial', text: 'git status' })
+    expect(onEvent).toHaveBeenLastCalledWith({ type: 'partial', text: 'git status' })
+    nativeEvent({ request_id: requestID, type: 'final', text: 'git status' })
+    expect(onEvent).toHaveBeenLastCalledWith({ type: 'final', text: 'git status' })
+    expect(off).toHaveBeenCalledOnce()
+
+    await session.stop()
+    expect(stopVoiceRecognition).toHaveBeenCalledWith(requestID)
+  })
+
+  it('voice recognition normalizes stable errors and cancel cleans up once', async () => {
+    const platform = createWailsPlatform()
+    const off = vi.fn()
+    vi.mocked(EventsOn).mockReturnValueOnce(off)
+    const onEvent = vi.fn()
+    const session = await platform.voice!.startRecognition({ locale: '' }, onEvent)
+    const requestID = vi.mocked(startVoiceRecognition).mock.calls.at(-1)![0]
+    const recognitionCall = vi.mocked(EventsOn).mock.calls.findLast(([name]) => name === 'voice:recognition')
+
+    recognitionCall![1]({ request_id: requestID, type: 'error', error_code: 'no-speech' })
+    expect(onEvent).toHaveBeenCalledWith({ type: 'error', code: 'no-speech' })
+    expect(off).toHaveBeenCalledOnce()
+
+    await session.cancel()
+    await session.cancel()
+    expect(cancelVoiceRecognition).toHaveBeenCalledOnce()
   })
 
   it('system.openExternalURL delegates to BrowserOpenURL', async () => {

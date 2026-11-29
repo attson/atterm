@@ -6,6 +6,11 @@
 
 import { t } from "../../i18n";
 import type { PresetId } from "../taskState";
+import type {
+  VoiceCapabilities,
+  VoicePreferences,
+  VoiceSpeakRequest,
+} from "../voiceTypes";
 
 // ---- domain types re-exported here so AppBindings can name them ----
 //
@@ -941,6 +946,14 @@ export interface AppBindings {
   SetTerminalScrollback(lines: number): Promise<void>;
   GetLocalePreference(): Promise<LocalePreference>;
   SetLocalePreference(preference: LocalePreference): Promise<void>;
+  GetVoiceCapabilities(): Promise<VoiceCapabilities>;
+  GetVoicePreferences(): Promise<VoicePreferences>;
+  SetVoicePreferences(preferences: VoicePreferences): Promise<void>;
+  StartVoiceRecognition(requestID: string, locale: string): Promise<void>;
+  StopVoiceRecognition(requestID: string): Promise<void>;
+  CancelVoiceRecognition(requestID: string): Promise<void>;
+  SpeakVoice(request: VoiceSpeakRequest): Promise<void>;
+  StopVoiceSpeaking(): Promise<void>;
   GetDefaultShell(): Promise<string>;
   SetDefaultShell(shell: string): Promise<void>;
   GetUpdateState(): Promise<UpdateState>;

@@ -45,6 +45,10 @@ describe('SettingsVoice', () => {
       id: 'settings-test',
       rate: 1,
     }))
+    expect(voice.stopSpeaking).toHaveBeenCalledOnce()
+    expect(vi.mocked(voice.stopSpeaking).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(voice.speak).mock.invocationCallOrder[0]!,
+    )
   })
 
   it('disables Test Voice when synthesis is unavailable', async () => {

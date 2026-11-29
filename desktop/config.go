@@ -224,6 +224,9 @@ type appConfig struct {
 	DirectP2PEnabled bool `json:"direct_p2p_enabled,omitempty"`
 	// This device alone decides whether inactive remote panes retain subscriptions.
 	PauseRemoteSubscriptionsInBackground bool `json:"pause_remote_subscriptions_in_background,omitempty"`
+	// Voice is device-local because installed recognizers and synthesis voices
+	// differ per machine. It is deliberately excluded from preference sync.
+	Voice VoicePreferences `json:"voice,omitempty"`
 
 	// Plugins is the plugin-system block. Defaults filled in on first run.
 	Plugins PluginConfig `json:"plugins"`

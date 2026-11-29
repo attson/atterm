@@ -84,6 +84,7 @@ import {
   Trash,
 } from '../../wailsjs/go/main/PluginFS'
 import type { Platform, EnvironmentInfo, PeerTrafficRow, RemoteSession } from './types'
+import type { VoiceErrorCode, VoiceRecognitionEvent } from '../lib/voiceTypes'
 import { main as WailsModels } from '../../wailsjs/go/models'
 import { setAccountKeyProvider } from '../lib/account-key'
 import { NativeDirectClientTransport } from '../lib/nativeDirectClient'
@@ -94,6 +95,49 @@ import { NativeDirectClientTransport } from '../lib/nativeDirectClient'
 // login/register (api.loginRemoteRelay / api.registerRemoteRelay calls
 // are wrapped to refetch). Wiped on logout.
 let cachedAccountKey: Uint8Array | null = null
+let voiceRequestSequence = 0
+
+const voiceErrorCodes = new Set<VoiceErrorCode>([
+  'permission-denied',
+  'permission-restricted',
+  'recognizer-unavailable',
+  'locale-unavailable',
+  'microphone-busy',
+  'no-speech',
+  'interrupted',
+  'internal',
+])
+
+interface WailsVoiceRecognitionEvent {
+  request_id?: string
+  type?: string
+  text?: string
+  error_code?: string
+}
+
+function nextVoiceRequestID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  voiceRequestSequence++
+  return `voice-${Date.now()}-${voiceRequestSequence}`
+}
+
+function normalizeVoiceRecognitionEvent(event: WailsVoiceRecognitionEvent): VoiceRecognitionEvent | undefined {
+  switch (event.type) {
+    case 'partial': return { type: 'partial', text: event.text ?? '' }
+    case 'final': return { type: 'final', text: event.text ?? '' }
+    case 'ended': return { type: 'ended' }
+    case 'error':
+      return {
+        type: 'error',
+        code: voiceErrorCodes.has(event.error_code as VoiceErrorCode)
+          ? event.error_code as VoiceErrorCode
+          : 'internal',
+      }
+    default: return undefined
+  }
+}
 
 const peerNativeBridge = {
   on: (event: string, handler: (data: unknown) => void) => EventsOn(event, handler as (...data: unknown[]) => void),
@@ -305,6 +349,55 @@ export function createWailsPlatform(): Platform {
           dispatching.delete(event)
         }
       },
+    },
+    voice: {
+      capabilities: () => api.getVoiceCapabilities(),
+      loadPreferences: () => api.getVoicePreferences(),
+      savePreferences: (preferences) => api.setVoicePreferences(preferences),
+      async startRecognition(options, onEvent) {
+        const requestID = nextVoiceRequestID()
+        let listening = true
+        let stopCalled = false
+        let cancelCalled = false
+        const off = EventsOn('voice:recognition', (raw: unknown) => {
+          const event = raw as WailsVoiceRecognitionEvent
+          if (!listening || event?.request_id !== requestID) return
+          const normalized = normalizeVoiceRecognitionEvent(event)
+          if (!normalized) return
+          if (normalized.type === 'final' || normalized.type === 'ended' || normalized.type === 'error') {
+            listening = false
+            off()
+          }
+          onEvent(normalized)
+        })
+        try {
+          await api.startVoiceRecognition(requestID, options.locale)
+        } catch (error) {
+          if (listening) {
+            listening = false
+            off()
+          }
+          throw error
+        }
+        return {
+          async stop() {
+            if (stopCalled) return
+            stopCalled = true
+            await api.stopVoiceRecognition(requestID)
+          },
+          async cancel() {
+            if (cancelCalled) return
+            cancelCalled = true
+            if (listening) {
+              listening = false
+              off()
+            }
+            await api.cancelVoiceRecognition(requestID)
+          },
+        }
+      },
+      speak: (request) => api.speakVoice(request),
+      stopSpeaking: () => api.stopVoiceSpeaking(),
     },
     templates: {
       load: async () => {

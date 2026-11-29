@@ -739,6 +739,32 @@ gh run list --repo attson/atterm --limit 10
 
 默认 shell（`default_shell`）仅在本机持久化，不参与 relay 或 Peer 配置同步，也不在同步清空时重置。旧 relay 中保留的该字段应忽略；服务端继续接受旧客户端的字段以保持兼容。本机路径与环境相关的设置不能仅因已持久化就加入同步白名单。
 
+### 设备本地语音输入与播报
+
+语音能力只存在于原生客户端的可选 `Platform.voice` bridge。Web 平台必须继续省略
+该成员，不接 Web Speech API，也不触发浏览器麦克风权限。语音识别必须要求设备本地
+执行：macOS/iOS 使用 Speech framework 的 on-device 模式，Windows 只使用已安装的
+SAPI language pack；不满足条件时返回 unavailable，绝不能静默回退云端。Linux v1
+只有检测到 `spd-say` 时才提供 Speech Dispatcher TTS，识别始终为 false。
+
+按住说话只产生进程内 partial/final transcript；final 必须先进入可编辑 review，确认后
+复用 `TerminalView` 的既有权限检查与 `terminalInputSender.send(text)`，不能自动追加
+Enter。每个 native callback 都带 request id，取消、unmount 或 pane 失活后的迟到事件
+必须丢弃。能力探测和打开 Voice 设置页不得申请权限，只有用户按下麦克风按钮才能发起
+系统授权。
+
+AI 状态播报默认关闭，由 `App.vue` 中唯一的 coordinator 观察已合并、已解密的 session
+列表。播报内容只允许本地化的 session label + `waiting_input` / `completed` / `failed`
+状态，不得拼接 PTY 输出、summary 或 assistant 正文。per-session mute 只保存在进程内；
+voice preferences 是设备本地配置，不加入 relay/Peer preference sync。iOS 只承诺 app
+活跃期间播报，不申请 permanent background-audio mode。
+
+音频、partial/final transcript、待播 utterance 和 session label/title 不得写日志、诊断、
+recovery、通知 payload、URL、命令行参数或 relay/protocol/E2EE 路径。Windows worker 与
+Linux `spd-say` 只能经 stdin 传文本，stderr 不回显；原生错误向上只暴露稳定错误码。
+修改此功能时同时检查共享前端、Wails service、Capacitor 显式注册、macOS usage strings
+和平台后端，文件入口见 `.claude/skills/atterm-map/SKILL.md`。
+
 ### SSH 用户输入历史
 
 saved-host 与 ad-hoc SSH 都不注入远端 shell integration，也不读取远端 shell 的

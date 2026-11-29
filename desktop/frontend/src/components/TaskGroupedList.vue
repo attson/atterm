@@ -27,7 +27,7 @@ import {
   sshEndpoint,
 } from "../lib/sessionLabel";
 import { useSessionLabelAppearance } from "../composables/useSessionLabelAppearance";
-import { usePlatform } from "../platform";
+import { useOptionalPlatform } from "../platform";
 import { toggleVoiceSessionMute, useVoiceRuntime } from "../composables/useVoiceRuntime";
 
 const preset = useTaskPreset();
@@ -94,7 +94,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const platform = usePlatform();
+const platform = useOptionalPlatform();
 const voiceRuntime = useVoiceRuntime();
 const labelAppearance = useSessionLabelAppearance();
 
@@ -373,7 +373,7 @@ const menuItems = computed<MenuItem[]>(() => {
         : t("tasks.pinned.menuPin"),
     },
   ];
-  if (platform.voice && s.type === "ai") {
+  if (platform?.voice && s.type === "ai") {
     const muted = voiceRuntime.mutedSessionIds.value.has(s.session_id);
     items.push({
       key: muted ? "unmute-voice" : "mute-voice",

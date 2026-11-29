@@ -15,6 +15,7 @@ description: atterm 仓库导航——某个功能/场景要改哪些文件，�
 | 新协议帧类型 | `internal/proto/frame.go` + 协议规范 + 接收方 |
 | 改 relay session 行为 | `internal/session/`（local + mirror 都用同一个 Session） |
 | 桌面新 binding | `desktop/app.go`（手写 + Wails 自动生成 `frontend/wailsjs/go/main/App.*`） |
+| 改设备本地语音输入 / AI 状态播报 | 共享 contract/state：`desktop/frontend/src/lib/voiceTypes.ts` + `voiceAnnouncements.ts`、`composables/useVoice{Input,Announcements,Runtime}.ts`；UI：`VoiceInputControl.vue` + `SettingsVoice.vue` + `TerminalView.vue` + `App.vue` + `TitleBar.vue` + `SessionRowMenu.vue`；平台适配：`platform/{types,wails,capacitor}.ts`（`platform/web.ts` 必须继续不暴露 voice）；Wails service/preferences：`desktop/voice.go` + `voice_backend.go` + generated `wailsjs/`；macOS：`voice_darwin.{go,m}` + 两份 `Info*.plist`；Windows：`voice_windows.go` + `voice_windows_script.go`；Linux：`voice_linux.go` + `voice_speech_dispatcher.go`；iOS：`mobile/ios/App/App/Plugins/AttermVoice/AttermVoicePlugin.swift` + `MainViewController.swift` + `Info.plist` + Xcode target membership。语音始终设备本地，不得新增 relay/proto/uplink 路径或记录 transcript/utterance/session label。 |
 | 新前端组件 | `desktop/frontend/src/components/` |
 | 桌面端协议路径 | `desktop/uplink.go` 或 `desktop/relay_host.go` |
 | 改 pane 布局 / 分屏键 | `desktop/frontend/src/lib/layout.ts`（纯函数 + 单测） + `composables/useTerminalShortcuts.ts`（document capture）+ `components/PaneGrid.vue` |

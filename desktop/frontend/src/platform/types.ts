@@ -23,7 +23,19 @@ export type { main as PluginModels } from '../../wailsjs/go/models'
 import type { main as _Models } from '../../wailsjs/go/models'
 import type { SessionInputHistoryResult, SessionSummary } from '../lib/connection'
 import type { PromptHistoryPage } from '../lib/api'
+import type { VoiceBridge } from '../lib/voiceTypes'
 export type { SessionSummary } from '../lib/connection'
+export type {
+  VoiceBridge,
+  VoiceCapabilities,
+  VoiceErrorCode,
+  VoiceInfo,
+  VoicePreferences,
+  VoiceRecognitionEvent,
+  VoiceRecognitionOptions,
+  VoiceRecognitionSession,
+  VoiceSpeakRequest,
+} from '../lib/voiceTypes'
 export type DirEntry = _Models.DirEntry
 export type FileContent = _Models.FileContent
 export type FileMetaInfo = _Models.FileMetaInfo
@@ -479,4 +491,6 @@ export interface Platform {
   nativeFileDrop?: NativeFileDropBridge
   /** Desktop-only local AI prompt history. Absent on Web and Capacitor. */
   promptHistory?: PromptHistoryBridge
+  /** Device-local speech facilities. Browser builds intentionally omit this. */
+  voice?: VoiceBridge
 }

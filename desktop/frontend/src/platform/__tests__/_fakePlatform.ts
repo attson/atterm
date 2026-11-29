@@ -1,6 +1,50 @@
 import { vi } from 'vitest'
-import type { EventBus, Platform, UpdateState } from '../types'
+import type {
+  EventBus,
+  Platform,
+  UpdateState,
+  VoiceBridge,
+  VoiceCapabilities,
+  VoiceRecognitionEvent,
+} from '../types'
+import { DEFAULT_VOICE_PREFERENCES } from '../../lib/voiceTypes'
 import type { main as Models } from '../../../wailsjs/go/models'
+
+export interface FakeVoiceBridge extends VoiceBridge {
+  emitRecognitionEvent(event: VoiceRecognitionEvent): void
+}
+
+export function createFakeVoiceBridge(
+  overrides: Partial<VoiceBridge> = {},
+): FakeVoiceBridge {
+  let recognitionHandler: ((event: VoiceRecognitionEvent) => void) | undefined
+  const capabilities: VoiceCapabilities = {
+    recognition: true,
+    synthesis: true,
+    onDeviceRecognition: true,
+    recognitionLocales: ['en-US'],
+    synthesisVoices: [],
+  }
+
+  return {
+    capabilities: vi.fn().mockResolvedValue(capabilities),
+    loadPreferences: vi.fn().mockResolvedValue({ ...DEFAULT_VOICE_PREFERENCES }),
+    savePreferences: vi.fn().mockResolvedValue(undefined),
+    startRecognition: vi.fn(async (_options, onEvent) => {
+      recognitionHandler = onEvent
+      return {
+        stop: vi.fn().mockResolvedValue(undefined),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      }
+    }),
+    speak: vi.fn().mockResolvedValue(undefined),
+    stopSpeaking: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+    emitRecognitionEvent(event) {
+      recognitionHandler?.(event)
+    },
+  }
+}
 
 // A minimal real EventEmitter matching the EventBus interface, for tests that
 // need on()/emit() to actually fire handlers (createFakePlatform().events is
@@ -29,7 +73,7 @@ export function fakeEventBus(): EventBus {
 //   const p = createFakePlatform()
 //   p.system.windowMinimize = vi.fn().mockResolvedValue(undefined)
 //   __setPlatformForTests(p)
-export function createFakePlatform(): Platform {
+export function createFakePlatform(overrides: Partial<Platform> = {}): Platform {
   const fakeUpdateState: UpdateState = {
     current: '0.0.0',
     latest: '0.0.0',
@@ -49,7 +93,7 @@ export function createFakePlatform(): Platform {
     downloaded_exists: false,
   }
 
-  return {
+  const platform: Platform = {
     caps: {
       localPty: true,
       autoUpdate: true,
@@ -173,4 +217,6 @@ export function createFakePlatform(): Platform {
       },
     },
   }
+
+  return { ...platform, ...overrides }
 }

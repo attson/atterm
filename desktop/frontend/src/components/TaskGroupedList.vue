@@ -27,6 +27,8 @@ import {
   sshEndpoint,
 } from "../lib/sessionLabel";
 import { useSessionLabelAppearance } from "../composables/useSessionLabelAppearance";
+import { usePlatform } from "../platform";
+import { toggleVoiceSessionMute, useVoiceRuntime } from "../composables/useVoiceRuntime";
 
 const preset = useTaskPreset();
 const showStateLabel = computed(() => preset.active.value.showLabel);
@@ -92,6 +94,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const platform = usePlatform();
+const voiceRuntime = useVoiceRuntime();
 const labelAppearance = useSessionLabelAppearance();
 
 function sessionKindColor(session: RemoteSession): string {
@@ -369,6 +373,13 @@ const menuItems = computed<MenuItem[]>(() => {
         : t("tasks.pinned.menuPin"),
     },
   ];
+  if (platform.voice && s.type === "ai") {
+    const muted = voiceRuntime.mutedSessionIds.value.has(s.session_id);
+    items.push({
+      key: muted ? "unmute-voice" : "mute-voice",
+      label: t(muted ? "voice.session.unmute" : "voice.session.mute"),
+    });
+  }
   items.push({ key: "details", label: t("tasks.rowMenu.details") });
   // Last, and only when it would do something: a session that already owns its
   // tab, or is not open at all, has nothing to detach from.
@@ -397,6 +408,8 @@ function onMenuSelect(key: string) {
       y: menuState.value.y,
       session: s,
     };
+  } else if (key === "mute-voice" || key === "unmute-voice") {
+    toggleVoiceSessionMute(s.session_id);
   } else if (key === "merge") {
     emit("merge-selected");
   } else if (key === "close") {

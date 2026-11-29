@@ -2,7 +2,8 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { __setPlatformForTests } from "../platform";
 import { initI18n, resetI18nForTest } from "../i18n";
-import { createFakePlatform } from "../platform/__tests__/_fakePlatform";
+import { createFakePlatform, createFakeVoiceBridge } from "../platform/__tests__/_fakePlatform";
+import { __resetVoiceRuntimeForTests, useVoiceRuntime } from "../composables/useVoiceRuntime";
 import TitleBar from "./TitleBar.vue";
 import titleBarSource from "./TitleBar.vue?raw";
 import windowControlsSource from "./WindowControls.vue?raw";
@@ -20,11 +21,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   platform = createFakePlatform();
   __setPlatformForTests(platform);
+  __resetVoiceRuntimeForTests();
 });
 
 afterEach(() => {
   __setPlatformForTests(null);
   resetI18nForTest();
+  __resetVoiceRuntimeForTests();
 });
 
 async function mountForPlatform(platformName: string, props = {}) {
@@ -117,6 +120,17 @@ describe("TitleBar status rendering", () => {
 });
 
 describe("TitleBar buttons", () => {
+  it("shows a native-only runtime announcement toggle without persisting settings", async () => {
+    platform.voice = createFakeVoiceBridge();
+    __setPlatformForTests(platform);
+    const w = await mountForPlatform("darwin");
+    const button = w.get('[data-testid="titlebar-voice-toggle"]');
+    expect(useVoiceRuntime().announcementsEnabled.value).toBe(false);
+    await button.trigger("click");
+    expect(useVoiceRuntime().announcementsEnabled.value).toBe(true);
+    expect(platform.voice.savePreferences).not.toHaveBeenCalled();
+  });
+
   it("no longer renders a remote button (feature removed; sidebar host groups are the entry point)", async () => {
     const w = await mountForPlatform("darwin", {
       remoteEndpoint: { url: "wss://x", token: "t" },

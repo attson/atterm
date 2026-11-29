@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Mic, Square, X } from 'lucide-vue-next'
 import { useVoiceInput } from '../composables/useVoiceInput'
+import { notifyVoiceInputStarted } from '../composables/useVoiceRuntime'
 import type { MessageKey } from '../i18n'
 import { useI18n } from '../i18n/useI18n'
 import type { VoiceErrorCode } from '../lib/voiceTypes'
@@ -95,6 +96,7 @@ function onPointerDown(event: PointerEvent): void {
   event.preventDefault()
   event.stopPropagation()
   capturePointer(event)
+  notifyVoiceInputStarted()
   void input.pressStart()
 }
 

@@ -8,7 +8,8 @@ import type { RemoteSession } from "../platform/types";
 import { __resetForTests as resetPins } from "../composables/useSessionPins";
 import { __resetForTests as resetSel, useSessionSelection } from "../composables/useSessionSelection";
 import { __setPlatformForTests } from "../platform";
-import { createFakePlatform } from "../platform/__tests__/_fakePlatform";
+import { createFakePlatform, createFakeVoiceBridge } from "../platform/__tests__/_fakePlatform";
+import { __resetVoiceRuntimeForTests, useVoiceRuntime } from "../composables/useVoiceRuntime";
 import {
   __resetForTests as resetLabelAppearance,
   useSessionLabelAppearance,
@@ -26,11 +27,13 @@ let platform: ReturnType<typeof createFakePlatform>;
 beforeEach(() => {
   localStorage.clear();
   resetLabelAppearance();
+  __resetVoiceRuntimeForTests();
   platform = createFakePlatform();
   __setPlatformForTests(platform);
 });
 afterEach(() => {
   vi.useRealTimers();
+  __resetVoiceRuntimeForTests();
   __setPlatformForTests(null);
 });
 
@@ -979,6 +982,24 @@ describe("TaskGroupedList — multi-select", () => {
       "session-row-menu-item-pin",
       "session-row-menu-item-details",
     ]);
+  });
+
+  test("toggles process-local announcement mute for an AI session", async () => {
+    platform.voice = createFakeVoiceBridge();
+    __setPlatformForTests(platform);
+    const session = mk({ session_id: "voice-ai", type: "ai", title: "codex" });
+    const w = mountList({
+      byHost: { h: [session] },
+      primaryStateForHost: () => "running",
+      completedSeen: [],
+    });
+
+    await w.get('[data-test="task-row"]').trigger("contextmenu");
+    await w.get('[data-test="session-row-menu-item-mute-voice"]').trigger("click");
+    expect(useVoiceRuntime().mutedSessionIds.value.has("voice-ai")).toBe(true);
+
+    await w.get('[data-test="task-row"]').trigger("contextmenu");
+    expect(w.find('[data-test="session-row-menu-item-unmute-voice"]').exists()).toBe(true);
   });
 
   test("contextmenu on unselected row preserves the current selection", async () => {

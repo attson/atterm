@@ -11,9 +11,12 @@ import { useUplinkHealth } from "../composables/useUplinkHealth";
 import { useRunningSpin } from "../composables/useRunningSpin";
 import ConnHealthPill from "@shared/components/ConnHealthPill.vue";
 import ConnHealthDrawer from "@shared/components/ConnHealthDrawer.vue";
+import { Volume2, VolumeX } from "lucide-vue-next";
+import { toggleRuntimeAnnouncements, useVoiceRuntime } from "../composables/useVoiceRuntime";
 
 const platform = usePlatform();
 const { t } = useI18n();
+const voiceRuntime = useVoiceRuntime();
 
 const connHealthDrawerOpen = ref(false);
 const connHealth = useUplinkHealth({ fast: () => connHealthDrawerOpen.value });
@@ -204,6 +207,19 @@ function onTitleDblClick() {
       :labels="drawerLabels"
       @close="connHealthDrawerOpen = false"
     />
+    <button
+      v-if="platform.voice"
+      type="button"
+      class="voice-toggle"
+      data-testid="titlebar-voice-toggle"
+      :aria-label="t(voiceRuntime.announcementsEnabled.value ? 'voice.runtime.disable' : 'voice.runtime.enable')"
+      :aria-pressed="voiceRuntime.announcementsEnabled.value"
+      v-tooltip="t(voiceRuntime.announcementsEnabled.value ? 'voice.runtime.disable' : 'voice.runtime.enable')"
+      @click="toggleRuntimeAnnouncements"
+    >
+      <Volume2 v-if="voiceRuntime.announcementsEnabled.value" :size="15" aria-hidden="true" />
+      <VolumeX v-else :size="15" aria-hidden="true" />
+    </button>
     <WindowControls v-if="showWindowControls" />
   </header>
 </template>
@@ -253,6 +269,22 @@ function onTitleDblClick() {
 }
 .status .bad { color: var(--bad); }
 .status .dim { color: var(--good); }
+.voice-toggle {
+  --wails-draggable: no-drag;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+.voice-toggle:hover, .voice-toggle:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
 
 /* E2EE-off chip — present only when the user has paused outbound
    sealing. Amber-yellow to read as "warning, not fatal"; user can

@@ -72,6 +72,14 @@ describe("terminal toasts", () => {
   });
 });
 
+describe("voice announcements", () => {
+  test("creates exactly one coordinator over the merged session list and active pane", () => {
+    expect(source.match(/useVoiceAnnouncements\(/g)).toHaveLength(1);
+    expect(source).toMatch(/useVoiceAnnouncements\(\{[\s\S]*?sessions:\s*sessions\.all/);
+    expect(source).toMatch(/activeSessionId:\s*computed\(\(\)\s*=>\s*selectedPane\.value\?\.sessionId/);
+  });
+});
+
 describe("terminal pane mounting", () => {
   test("mounts only current or previously visited tab panes", () => {
     expect(source).toContain("const mountedTabIds = reactive(new Set<string>());");

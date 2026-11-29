@@ -156,7 +156,7 @@ vi.mock("../lib/api", () => ({
 
 import { mount, flushPromises } from "@vue/test-utils";
 import { __setPlatformForTests } from "../platform";
-import { createFakePlatform } from "../platform/__tests__/_fakePlatform";
+import { createFakePlatform, createFakeVoiceBridge } from "../platform/__tests__/_fakePlatform";
 import { createPinia } from "pinia";
 import SettingsDialog from "./SettingsDialog.vue";
 import SettingsGeneral from "./SettingsGeneral.vue";
@@ -190,6 +190,14 @@ async function switchToTab(w: ReturnType<typeof mount>, label: string) {
 }
 
 describe("SettingsDialog caps gating", () => {
+  it("shows the Voice tab only when the platform has a native voice bridge", () => {
+    expect(navLabels(mountDialog())).not.toContain(en.voice.settings.tab);
+
+    platform.voice = createFakeVoiceBridge();
+    __setPlatformForTests(platform);
+    expect(navLabels(mountDialog())).toContain(en.voice.settings.tab);
+  });
+
   it.each([false, true])("does not expose session profile settings with capacitor=%s", (capacitor) => {
     platform.caps = { ...platform.caps, capacitor };
     __setPlatformForTests(platform);

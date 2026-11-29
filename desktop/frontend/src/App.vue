@@ -25,6 +25,7 @@ import { sendInputToSession } from "./lib/sendInput";
 import { applyTabReorder } from "./lib/tabReorder";
 import { computeCloseTabState } from "./lib/closeTabOptimistic";
 import { tabsToAutoCloseOnExit } from "./lib/autoCloseTab";
+import { useVoiceAnnouncements } from "./composables/useVoiceAnnouncements";
 // Plugin theme palettes (CSS vars). Loaded in main bundle so the panel
 // toggle and Quick Input toolbar can read --ed-* vars even when the
 // file-explorer chunk is not yet loaded.
@@ -657,6 +658,15 @@ const selectedPane = computed<Pane | null>(() => {
 watch(selectedPane, (pane) => {
   activePaneRef.value = pane;
 }, { immediate: true });
+
+if ($platform.voice) {
+  useVoiceAnnouncements({
+    voice: $platform.voice,
+    sessions: sessions.all,
+    activeSessionId: computed(() => selectedPane.value?.sessionId ?? null),
+    events: $platform.events,
+  });
+}
 
 useActiveSessionSeen({
   activeSessionId: computed(() => selectedPane.value?.sessionId ?? null),

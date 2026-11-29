@@ -26,6 +26,7 @@ import SettingsFeishu from "./SettingsFeishu.vue";
 import SettingsDevices from "./SettingsDevices.vue";
 import SettingsReceivedFiles from "./SettingsReceivedFiles.vue";
 import SettingsSSHHostsMobile from "./SettingsSSHHostsMobile.vue";
+import SettingsVoice from "./SettingsVoice.vue";
 import SyncStatusIndicator from "./SyncStatusIndicator.vue";
 import ConfirmInstallDialog from "./ConfirmInstallDialog.vue";
 import LogViewerDialog from "./LogViewerDialog.vue";
@@ -41,7 +42,7 @@ const { t, resolvedLocale } = useI18n();
 // English locale skips the subtitle to avoid duplicate text.
 type SettingsTabId = "general" | "account" | "tasks" | "relay" | "peer" | "plugins"
   | "shortcuts" | "templates" | "logging" | "updates" | "diagnostics" | "feishu" | "devices" | "received-files"
-  | "mobile-hosts";
+  | "mobile-hosts" | "voice";
 
 const tabMeta: Record<SettingsTabId, { labelKey: MessageKey; english: string }> = {
   general:     { labelKey: "settings.tabs.general",        english: "General preferences" },
@@ -59,6 +60,7 @@ const tabMeta: Record<SettingsTabId, { labelKey: MessageKey; english: string }> 
   devices:     { labelKey: "settings.tabs.devices",       english: "Signed-in devices" },
   "received-files": { labelKey: "settings.tabs.receivedFiles", english: "Received files" },
   "mobile-hosts":    { labelKey: "settings.tabs.mobileHosts",    english: "SSH hosts" },
+  voice:        { labelKey: "voice.settings.tab",          english: "Voice" },
 };
 
 const activeTabLabel = computed(() => t(tabMeta[activeTab.value].labelKey));
@@ -86,13 +88,14 @@ const tabIcons: Record<SettingsTabId, string> = {
   devices:     `<svg ${icoBase}><rect x="1.6" y="2.4" width="12.8" height="8" rx="1.4"/><path d="M4.8 14h6.4M8 10.4V14"/></svg>`,
   "received-files": `<svg ${icoBase}><path d="M3 3.5h4l1.5 2H13v6.5H3z"/><path d="M8 8v3.5M6 10l2 2 2-2"/></svg>`,
   "mobile-hosts":    `<svg ${icoBase}><circle cx="8" cy="8" r="1.4"/><path d="M4.4 4.4a5 5 0 0 0 0 7.2M11.6 11.6a5 5 0 0 0 0-7.2"/></svg>`,
+  voice:        `<svg ${icoBase}><path d="M8 2.2a2.2 2.2 0 0 0-2.2 2.2v3.2a2.2 2.2 0 1 0 4.4 0V4.4A2.2 2.2 0 0 0 8 2.2Z"/><path d="M3.8 7.4a4.2 4.2 0 0 0 8.4 0M8 11.6v2.2M5.6 13.8h4.8"/></svg>`,
 };
 
 const props = defineProps<{
   localSessionCount: number;
   remoteSessionCount: number;
   terminalThemeId: string;
-  initialTab?: "general" | "account" | "relay" | "peer" | "logging" | "updates" | "shortcuts" | "diagnostics" | "templates" | "tasks" | "feishu" | "devices";
+  initialTab?: "general" | "account" | "relay" | "peer" | "logging" | "updates" | "shortcuts" | "diagnostics" | "templates" | "tasks" | "feishu" | "devices" | "voice";
 }>();
 
 const emit = defineEmits<{
@@ -116,6 +119,7 @@ const hiddenTabs = new Set<string>()
 if (!caps.autoUpdate) hiddenTabs.add('updates')
 if (!caps.pluginHost) { hiddenTabs.add('plugins'); hiddenTabs.add('shortcuts') }
 if (!platform.peer) hiddenTabs.add('peer')
+if (!platform.voice) hiddenTabs.add('voice')
 // SettingsAccount is for browser/Capacitor account state. On Wails the
 // desktop relay config owns auth, so this tab is hidden.
 if (caps.wailsBindings) hiddenTabs.add('account')
@@ -324,6 +328,16 @@ function onSaveClick() {
             <span class="nav-label">{{ t("tasks.settings.section") }}</span>
           </button>
           <button
+            v-if="platform.voice"
+            class="settings-nav-item"
+            data-testid="settings-tab-voice"
+            :class="{ active: activeTab === 'voice' }"
+            @click="switchTab('voice')"
+          >
+            <span class="nav-icon" v-html="tabIcons.voice"></span>
+            <span class="nav-label">{{ t("voice.settings.tab") }}</span>
+          </button>
+          <button
             v-if="caps.wailsBindings"
             class="settings-nav-item"
             :class="{ active: activeTab === 'relay' }"
@@ -437,6 +451,7 @@ function onSaveClick() {
           />
           <SettingsAccount v-if="!caps.wailsBindings && activeTab === 'account'" />
           <SettingsTasks v-show="activeTab === 'tasks'" />
+          <SettingsVoice v-if="activeTab === 'voice' && platform.voice" />
           <SettingsRelay
             v-if="caps.wailsBindings"
             v-show="activeTab === 'relay'"

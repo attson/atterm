@@ -21,6 +21,7 @@ export function bindCapacitorPrefsSync(
 
   pullAndNotify()
   appStateSource.addListener('appStateChange', (state) => {
+    platform.events.emit('app:state', state)
     if (state.isActive) pullAndNotify()
   })
   platform.events.on('relay:auth-restored', pullAndNotify)

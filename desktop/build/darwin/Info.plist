@@ -23,6 +23,10 @@
         <string>10.13.0</string>
         <key>NSHighResolutionCapable</key>
         <string>true</string>
+        <key>NSSpeechRecognitionUsageDescription</key>
+        <string>AT Term uses on-device speech recognition when you hold the microphone button.</string>
+        <key>NSMicrophoneUsageDescription</key>
+        <string>AT Term uses the microphone only while you hold the voice input button.</string>
         <key>NSHumanReadableCopyright</key>
         <string>{{.Info.Copyright}}</string>
         <key>NSAppTransportSecurity</key>

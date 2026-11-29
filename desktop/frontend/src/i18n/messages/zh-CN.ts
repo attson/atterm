@@ -118,6 +118,24 @@ export const zhCN = {
     e2eeOffChip: "明文",
     e2eeOffTitle: "已禁用端到端加密：本机 agent 现在以明文向 relay 发送终端输出、会话标题 / cwd / 当前命令、命令完成通知。在 Settings → Remote relay 关闭即可恢复加密。",
   },
+  voice: {
+    input: {
+      start: "按住说话",
+      stop: "松开停止",
+      reviewPlaceholder: "识别出的文字",
+      insert: "插入",
+    },
+    errors: {
+      permissionDenied: "麦克风或语音识别权限已被拒绝",
+      permissionRestricted: "此设备限制使用语音识别",
+      recognizerUnavailable: "此设备不支持本地语音识别",
+      localeUnavailable: "所选识别语言不可用",
+      microphoneBusy: "麦克风正在被占用",
+      noSpeech: "未识别到语音",
+      interrupted: "语音识别已中断",
+      internal: "语音识别失败",
+    },
+  },
   terminal: {
     route: {
       relay: "Relay",

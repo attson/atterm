@@ -116,6 +116,24 @@ export const en = {
     e2eeOffChip: "Plaintext",
     e2eeOffTitle: "End-to-end encryption is disabled: this desktop's agent is sending terminal output, session title / cwd / current command, and command-finished notifications to the relay in clear text. Turn it back on in Settings → Remote relay.",
   },
+  voice: {
+    input: {
+      start: "Hold to dictate",
+      stop: "Release to stop",
+      reviewPlaceholder: "Recognized text",
+      insert: "Insert",
+    },
+    errors: {
+      permissionDenied: "Microphone or speech recognition permission was denied",
+      permissionRestricted: "Speech recognition is restricted on this device",
+      recognizerUnavailable: "On-device speech recognition is unavailable",
+      localeUnavailable: "The selected recognition language is unavailable",
+      microphoneBusy: "The microphone is already in use",
+      noSpeech: "No speech was detected",
+      interrupted: "Speech recognition was interrupted",
+      internal: "Speech recognition failed",
+    },
+  },
   terminal: {
     route: {
       relay: "Relay",

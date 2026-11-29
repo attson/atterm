@@ -7,6 +7,7 @@ import appSource from "../App.vue?raw";
 import searchBarSource from "./TerminalSearchBar.vue?raw";
 import { collectContextMenuItems } from "../plugins/contextMenuItems";
 import type { ContextMenuPlugin } from "../plugins/types";
+import { createDeferredInputSender } from "../lib/deferredInputSender";
 
 function styleBlockFor(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -38,6 +39,20 @@ describe("TerminalView plugin connection registry", () => {
     expect(source).toMatch(/snippetSessionTargets\?\.set\(props\.sessionId, snippetSessionTarget\)/);
     expect(source).toMatch(/snippetSessionTargets\?\.get\(props\.sessionId\) === snippetSessionTarget/);
     expect(source).toMatch(/snippetSessionTargets\.delete\(props\.sessionId\)/);
+  });
+});
+
+describe("TerminalView voice input wiring", () => {
+  test("routes reviewed text through the existing input sender without adding Enter", () => {
+    const sendInput = vi.fn();
+    const sender = createDeferredInputSender();
+    sender.setTarget(sendInput);
+    sender.send("hello");
+
+    expect(sendInput).toHaveBeenCalledWith("hello");
+    expect(sendInput).not.toHaveBeenCalledWith("hello\r");
+    expect(source).toContain("<VoiceInputControl");
+    expect(source).toMatch(/@insert="terminalInputSender\.send"/);
   });
 });
 

@@ -97,7 +97,9 @@ import TerminalSelectionPopover from "./TerminalSelectionPopover.vue";
 import TerminalSearchBar from "./TerminalSearchBar.vue";
 import SessionInputHistoryPanel from "./SessionInputHistoryPanel.vue";
 import SnippetRunPanel from "./SnippetRunPanel.vue";
+import VoiceInputControl from "./VoiceInputControl.vue";
 import { ClipboardPaste, Cloud, History, Play, ServerCog } from "lucide-vue-next";
+import type { MessageKey } from "../i18n";
 import { createPromptDraftTracker, isCodexOrClaudeCommand, isPromptDraftInputData } from "../lib/promptDraft";
 import type { SnippetSessionTarget, SnippetSessionTargetRegistry } from "../lib/snippetSessionTargets";
 import { promptSuggestionBottomOffset } from "../lib/promptSuggestions";
@@ -796,6 +798,13 @@ const snippetsCanSend = computed(() =>
 const pasteBlobCanSend = computed(() =>
   auxKeysCanSend.value && effectiveRemotePermission(props.remotePermission) === "full"
 );
+const voiceCanSend = computed(() =>
+  props.active &&
+  status.value === "attached" &&
+  isDriver.value &&
+  effectiveRemotePermission(props.remotePermission) !== "view"
+);
+const voiceLocale = computed(() => resolvedLocale.value === "zh-CN" ? "zh-CN" : "en-US");
 const canOpenPreview = computed(() =>
   Boolean(
     platform.servicePreview &&
@@ -811,6 +820,13 @@ const bottomBarCount = computed(() =>
 );
 const terminalBottom = computed(() => `${bottomBarCount.value * 30}px`);
 const templateBarBottom = computed(() => showAuxKeyBar.value ? "30px" : "0");
+const voiceControlBottom = computed(() => (
+  !templatesHidden.value && showAuxKeyBar.value ? "32px" : "2px"
+));
+
+function onVoiceToast(key: MessageKey): void {
+  emit("toast", t(key));
+}
 
 function focusTerminalIfDriver() {
   if (!isDriver.value) return;
@@ -3724,9 +3740,19 @@ watch(
         >{{ item.label }}</button>
       </div>
     </Teleport>
+    <VoiceInputControl
+      v-if="platform.voice && !previewViewActive"
+      :style="{ bottom: voiceControlBottom }"
+      :can-start="voiceCanSend"
+      :can-insert="voiceCanSend"
+      :locale="voiceLocale"
+      @insert="terminalInputSender.send"
+      @toast="onVoiceToast"
+    />
     <div
       v-if="!templatesHidden && !previewViewActive"
       class="template-bar"
+      :class="{ 'voice-space': Boolean(platform.voice) }"
       data-testid="template-bar"
       :style="{ bottom: templateBarBottom }"
       @pointerdown.capture="onKeyboardControlPointerDown"
@@ -3847,6 +3873,7 @@ watch(
     <div
       v-if="showAuxKeyBar && !previewViewActive"
       class="aux-key-bar"
+      :class="{ 'voice-space': Boolean(platform.voice) && templatesHidden }"
       data-testid="terminal-aux-key-bar"
       @pointerdown.capture="onKeyboardControlPointerDown"
     >
@@ -4224,6 +4251,7 @@ watch(
   overflow-x: auto;
   scrollbar-width: none;
 }
+.template-bar.voice-space { padding-right: 40px; }
 .template-scroll::-webkit-scrollbar { display: none; }
 .snippet-entry { position: relative; flex: 0 0 auto; height: 22px; }
 .snippet-trigger {
@@ -4306,6 +4334,7 @@ watch(
   background: var(--panel);
   z-index: 4;
 }
+.aux-key-bar.voice-space { padding-right: 40px; }
 .aux-key-scroll {
   min-width: 0;
   flex: 1 1 auto;

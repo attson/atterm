@@ -11,6 +11,12 @@ let fs: FileSystemBridge;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  if (typeof Range.prototype.getClientRects !== "function") {
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [],
+    });
+  }
   platform = createFakePlatform();
   __setPlatformForTests(platform);
   fs = createLocalFSBridge(platform.pluginHost!, platform.events);
@@ -130,6 +136,159 @@ describe("CodeEditor", () => {
     );
     const finalDirty = (w.emitted("dirty-change") ?? []).slice(-1)[0]?.[0];
     expect(finalDirty).toBe(false);
+  });
+
+  it("reconfigures line numbers without reloading or losing edits and undo history", async () => {
+    stubCM();
+    const w = mount(CodeEditor, { props: { fs, path: "/x", showLineNumbers: false, theme: "dimmed" } });
+    await flushPromises();
+    const editor = w.vm as unknown as {
+      testAppend: (s: string) => void;
+      testDoc: () => string;
+      testUndo: () => boolean;
+    };
+
+    editor.testAppend("draft");
+    expect(editor.testDoc()).toBe("hi\ndraft");
+    await w.setProps({ showLineNumbers: true });
+    await flushPromises();
+
+    expect(platform.pluginHost!.fs.readFile).toHaveBeenCalledTimes(1);
+    expect(editor.testDoc()).toBe("hi\ndraft");
+    expect(editor.testUndo()).toBe(true);
+    expect(editor.testDoc()).toBe("hi\n");
+  });
+
+  it("opens an icon context menu with shortcuts and local file-manager reveal", async () => {
+    stubCM();
+    const w = mount(CodeEditor, {
+      attachTo: document.body,
+      props: { fs, path: "/x", showLineNumbers: false, theme: "light" },
+    });
+    await flushPromises();
+
+    await w.find(".cm-host").trigger("contextmenu", { clientX: 32, clientY: 40 });
+    await flushPromises();
+
+    const menu = document.body.querySelector('[data-test="code-editor-menu"]') as HTMLElement | null;
+    expect(menu).not.toBeNull();
+    expect(menu!.classList.contains("fe-theme-light")).toBe(true);
+    const buttons = Array.from(menu!.querySelectorAll("button"));
+    expect(buttons.length).toBeGreaterThanOrEqual(9);
+    expect(buttons.every((button) => button.querySelector("svg.ctx-icon"))).toBe(true);
+    expect(menu!.querySelector('[data-test="editor-menu-undo"] .ctx-shortcut')?.textContent).toBeTruthy();
+    expect(menu!.querySelector('[data-test="editor-menu-reveal-in-os"]')).not.toBeNull();
+
+    w.unmount();
+  });
+
+  it("does not apply a delayed clipboard result to a changed editor state", async () => {
+    stubCM();
+    let resolveWrite!: () => void;
+    let resolveRead!: (value: { kind: "text"; text: string }) => void;
+    platform.system.setClipboardText = vi.fn(() => new Promise<void>((resolve) => { resolveWrite = resolve; }));
+    (platform.system.getClipboardPaste as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise((resolve) => { resolveRead = resolve; }),
+    );
+    const w = mount(CodeEditor, {
+      attachTo: document.body,
+      props: { fs, path: "/x", showLineNumbers: false, theme: "dimmed" },
+    });
+    await flushPromises();
+    const editor = w.vm as unknown as {
+      testAppend: (text: string) => void;
+      testSelect: (from: number, to: number) => void;
+      testDoc: () => string;
+    };
+
+    editor.testSelect(0, 2);
+    await w.find(".cm-host").trigger("contextmenu", { clientX: 20, clientY: 20 });
+    (document.body.querySelector('[data-test="editor-menu-cut"]') as HTMLButtonElement).click();
+    editor.testAppend("draft");
+    resolveWrite();
+    await flushPromises();
+    expect(editor.testDoc()).toBe("hi\ndraft");
+
+    editor.testSelect(0, 2);
+    await w.find(".cm-host").trigger("contextmenu", { clientX: 20, clientY: 20 });
+    (document.body.querySelector('[data-test="editor-menu-paste"]') as HTMLButtonElement).click();
+    editor.testAppend(" more");
+    resolveRead({ kind: "text", text: "PASTE" });
+    await flushPromises();
+    expect(editor.testDoc()).toBe("hi\ndraft more");
+
+    w.unmount();
+  });
+
+  it("cuts the current selection and reads plain text only when paste is clicked", async () => {
+    stubCM();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    platform.system.setClipboardText = writeText;
+    const getClipboardPaste = platform.system.getClipboardPaste as ReturnType<typeof vi.fn>;
+    getClipboardPaste.mockResolvedValue({ kind: "text", text: "PASTE" });
+    const w = mount(CodeEditor, {
+      attachTo: document.body,
+      props: { fs, path: "/x", showLineNumbers: false, theme: "dimmed" },
+    });
+    await flushPromises();
+    const editor = w.vm as unknown as {
+      testSelect: (from: number, to: number) => void;
+      testDoc: () => string;
+    };
+
+    editor.testSelect(0, 2);
+    await w.find(".cm-host").trigger("contextmenu", { clientX: 20, clientY: 20 });
+    await flushPromises();
+    expect(getClipboardPaste).not.toHaveBeenCalled();
+    (document.body.querySelector('[data-test="editor-menu-cut"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith("hi");
+    expect(editor.testDoc()).toBe("\n");
+
+    await w.find(".cm-host").trigger("contextmenu", { clientX: 20, clientY: 20 });
+    await flushPromises();
+    (document.body.querySelector('[data-test="editor-menu-paste"]') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(getClipboardPaste).toHaveBeenCalledTimes(1);
+    expect(editor.testDoc()).toBe("PASTE\n");
+
+    w.unmount();
+  });
+
+  it("routes undo, redo, select all, save, line-number toggle, and reveal actions", async () => {
+    stubCM();
+    const w = mount(CodeEditor, {
+      attachTo: document.body,
+      props: { fs, path: "/x", showLineNumbers: false, theme: "dimmed" },
+    });
+    await flushPromises();
+    const editor = w.vm as unknown as {
+      testAppend: (text: string) => void;
+      testDoc: () => string;
+      testSelection: () => { from: number; to: number };
+    };
+    const clickMenu = async (selector: string) => {
+      await w.find(".cm-host").trigger("contextmenu", { clientX: 24, clientY: 24 });
+      await flushPromises();
+      (document.body.querySelector(selector) as HTMLButtonElement).click();
+      await flushPromises();
+    };
+
+    editor.testAppend("draft");
+    await clickMenu('[data-test="editor-menu-undo"]');
+    expect(editor.testDoc()).toBe("hi\n");
+    await clickMenu('[data-test="editor-menu-redo"]');
+    expect(editor.testDoc()).toBe("hi\ndraft");
+    await clickMenu('[data-test="editor-menu-select-all"]');
+    expect(editor.testSelection()).toEqual({ from: 0, to: 8 });
+    await clickMenu('[data-test="editor-menu-save"]');
+    expect(platform.pluginHost!.fs.writeFile).toHaveBeenCalledTimes(1);
+    await clickMenu('[data-test="editor-menu-toggle-line-numbers"]');
+    expect(w.emitted("toggle-show-line-numbers")).toEqual([[true]]);
+    await clickMenu('[data-test="editor-menu-reveal-in-os"]');
+    expect(platform.pluginHost!.fs.revealInOS).toHaveBeenCalledWith("/x");
+
+    w.unmount();
   });
 
   it("shows stale_modtime conflict banner and allows overwrite", async () => {

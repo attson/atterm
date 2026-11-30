@@ -348,6 +348,7 @@ export const en = {
     contextMenu: {
       openLink: "Open Link",
       copyLink: "Copy Link",
+      revealInOS: "Show in System File Manager",
     },
     resize: "Fit PTY to terminal",
     link: {
@@ -1802,6 +1803,12 @@ export const en = {
       unpinFollow: "Unpin (follow active pane)",
       showHidden: "Show hidden files",
       showLineNumbers: "Show line numbers in editor",
+      undo: "Undo",
+      redo: "Redo",
+      cut: "Cut",
+      selectAll: "Select All",
+      copyFailed: "Could not copy the selected text",
+      clipboardNoText: "The clipboard does not contain plain text",
       refresh: "Refresh directory",
       sortBy: "Sort",
       sortName: "Name",
@@ -1865,6 +1872,7 @@ export const en = {
       closeAll: "Close All",
       bulkCloseDirty: "Unsaved files were kept open.",
       sendToTerminal: "Send to Terminal",
+      revealInOS: "Show in System File Manager",
       pathCopied: "Path copied",
       moveToTrash: "Move to Trash",
       confirmTrash: "Move {name} to Trash?",

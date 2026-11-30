@@ -11,6 +11,20 @@ import { fallbackCopyText } from "../../lib/terminalCopy";
 import { quoteForShell } from "./shellQuote";
 import type { PluginContext } from "../types";
 import { useI18n } from "../../i18n/useI18n";
+import {
+  ClipboardPaste,
+  Copy,
+  CopyPlus,
+  Eye,
+  FilePlus2,
+  FolderPlus,
+  FolderSearch,
+  ListOrdered,
+  Pencil,
+  RefreshCw,
+  SquareTerminal,
+  Trash2,
+} from "lucide-vue-next";
 
 const { t } = useI18n();
 
@@ -235,7 +249,7 @@ function onTreeKeydown(e: KeyboardEvent) {
 }
 
 async function onMenuAction(
-  action: "newFile" | "newFolder" | "rename" | "delete" | "copyPath" | "copy" | "paste" | "refresh" | "sendToTerminal",
+  action: "newFile" | "newFolder" | "rename" | "delete" | "copyPath" | "copy" | "paste" | "refresh" | "sendToTerminal" | "revealInOS",
 ) {
   const anchor = menu.value;
   menu.value = null;
@@ -243,6 +257,18 @@ async function onMenuAction(
   const node = anchor.node;
   if (action === "copyPath") {
     await copyPathToClipboard(node.path);
+    return;
+  }
+  if (action === "revealInOS") {
+    try {
+      await props.fs.revealInOS?.(node.path);
+    } catch (err) {
+      logWarn("file-explorer", "reveal in system file manager failed", {
+        path: node.path,
+        error: errText(err),
+      });
+      props.context?.showToast?.(errText(err));
+    }
     return;
   }
   if (action === "copy") {
@@ -1006,20 +1032,21 @@ defineExpose({ refresh: startGeneration, refreshDir, revealPath, selectedDir, co
       :style="{ top: menu.y + 'px', left: menu.x + 'px' }"
       @click.stop
     >
-      <button v-if="!readOnly" data-test="menu-new-file" @click="onMenuAction('newFile')">{{ t("plugins.fileExplorer.newFile") }}</button>
-      <button v-if="!readOnly" data-test="menu-new-folder" @click="onMenuAction('newFolder')">{{ t("plugins.fileExplorer.newFolder") }}</button>
-      <button v-if="!readOnly && !menu.background" data-test="menu-rename" @click="onMenuAction('rename')">{{ t("plugins.fileExplorer.rename") }}</button>
-      <button v-if="!readOnly && !menu.background" data-test="menu-copy" @click="onMenuAction('copy')">{{ t("plugins.fileExplorer.copy") }}</button>
+      <button v-if="!readOnly" data-test="menu-new-file" @click="onMenuAction('newFile')"><FilePlus2 class="ctx-icon" />{{ t("plugins.fileExplorer.newFile") }}</button>
+      <button v-if="!readOnly" data-test="menu-new-folder" @click="onMenuAction('newFolder')"><FolderPlus class="ctx-icon" />{{ t("plugins.fileExplorer.newFolder") }}</button>
+      <button v-if="!readOnly && !menu.background" data-test="menu-rename" @click="onMenuAction('rename')"><Pencil class="ctx-icon" />{{ t("plugins.fileExplorer.rename") }}</button>
+      <button v-if="!readOnly && !menu.background" data-test="menu-copy" @click="onMenuAction('copy')"><CopyPlus class="ctx-icon" />{{ t("plugins.fileExplorer.copy") }}</button>
       <button
         v-if="!readOnly"
         data-test="menu-paste"
         :disabled="!canPaste"
         @click="onMenuAction('paste')"
-      >{{ t("plugins.fileExplorer.paste") }}</button>
-      <button v-if="menu.background" data-test="menu-refresh" @click="onMenuAction('refresh')">{{ t("plugins.fileExplorer.refresh") }}</button>
-      <button data-test="menu-copy-path" @click="onMenuAction('copyPath')">{{ t("plugins.fileExplorer.copyPath") }}</button>
-      <button data-test="menu-send-to-terminal" @click="onMenuAction('sendToTerminal')">{{ t("plugins.fileExplorer.sendToTerminal") }}</button>
-      <button v-if="!readOnly && !menu.background" data-test="menu-delete" @click="onMenuAction('delete')">{{ t("plugins.fileExplorer.delete") }}</button>
+      ><ClipboardPaste class="ctx-icon" />{{ t("plugins.fileExplorer.paste") }}</button>
+      <button v-if="menu.background" data-test="menu-refresh" @click="onMenuAction('refresh')"><RefreshCw class="ctx-icon" />{{ t("plugins.fileExplorer.refresh") }}</button>
+      <button data-test="menu-copy-path" @click="onMenuAction('copyPath')"><Copy class="ctx-icon" />{{ t("plugins.fileExplorer.copyPath") }}</button>
+      <button v-if="fs.revealInOS" data-test="menu-reveal-in-os" @click="onMenuAction('revealInOS')"><FolderSearch class="ctx-icon" />{{ t("plugins.fileExplorer.revealInOS") }}</button>
+      <button data-test="menu-send-to-terminal" @click="onMenuAction('sendToTerminal')"><SquareTerminal class="ctx-icon" />{{ t("plugins.fileExplorer.sendToTerminal") }}</button>
+      <button v-if="!readOnly && !menu.background" data-test="menu-delete" @click="onMenuAction('delete')"><Trash2 class="ctx-icon" />{{ t("plugins.fileExplorer.delete") }}</button>
       <hr class="ctx-sep" />
       <button
         class="ctx-toggle"
@@ -1028,8 +1055,9 @@ defineExpose({ refresh: startGeneration, refreshDir, revealPath, selectedDir, co
         :aria-checked="showHidden ? 'true' : 'false'"
         @click="toggleShowHidden"
       >
-        <span class="ctx-check">{{ showHidden ? "✓" : "" }}</span>
+        <Eye class="ctx-icon" />
         {{ t("plugins.fileExplorer.showHidden") }}
+        <span class="ctx-check">{{ showHidden ? "✓" : "" }}</span>
       </button>
       <button
         class="ctx-toggle"
@@ -1038,8 +1066,9 @@ defineExpose({ refresh: startGeneration, refreshDir, revealPath, selectedDir, co
         :aria-checked="showLineNumbers ? 'true' : 'false'"
         @click="toggleShowLineNumbers"
       >
-        <span class="ctx-check">{{ showLineNumbers ? "✓" : "" }}</span>
+        <ListOrdered class="ctx-icon" />
         {{ t("plugins.fileExplorer.showLineNumbers") }}
+        <span class="ctx-check">{{ showLineNumbers ? "✓" : "" }}</span>
       </button>
     </div>
     <ConfirmDialog
@@ -1161,6 +1190,9 @@ defineExpose({ refresh: startGeneration, refreshDir, revealPath, selectedDir, co
   flex-direction: column;
 }
 .ctx-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   background: none;
   border: none;
   color: var(--ed-row-fg, #adbac7);
@@ -1178,14 +1210,18 @@ defineExpose({ refresh: startGeneration, refreshDir, revealPath, selectedDir, co
   border-top: 1px solid var(--ed-border, #444c56);
 }
 .ctx-menu button.ctx-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-left: 8px;
+  padding-right: 10px;
+}
+.ctx-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  stroke-width: 1.8;
 }
 .ctx-check {
   display: inline-block;
   width: 10px;
+  margin-left: auto;
   flex: 0 0 10px;
   color: var(--ed-tab-active-bar, #539bf5);
 }

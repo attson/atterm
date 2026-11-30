@@ -517,6 +517,37 @@ describe("FileTree context menu + CRUD", () => {
 });
 
 describe("FileTree — path actions", () => {
+  it("reveals a local node in the system file manager", async () => {
+    const w = mount(FileTree, { props: { fs, root: "/proj", showHidden: false } });
+    await flushPromises();
+
+    await w.find('.node[data-path="/proj/README.md"]').trigger("contextmenu");
+    await w.find('[data-test="menu-reveal-in-os"]').trigger("click");
+
+    expect(platform.pluginHost!.fs.revealInOS).toHaveBeenCalledWith("/proj/README.md");
+  });
+
+  it("does not offer local file-manager reveal for a remote source", async () => {
+    const remoteFS: FileSystemBridge = { ...fs, identity: "remote", revealInOS: undefined };
+    const w = mount(FileTree, { props: { fs: remoteFS, root: "/proj", showHidden: false } });
+    await flushPromises();
+
+    await w.find('.node[data-path="/proj/README.md"]').trigger("contextmenu");
+
+    expect(w.find('[data-test="menu-reveal-in-os"]').exists()).toBe(false);
+  });
+
+  it("renders an icon for every file-tree menu action", async () => {
+    const w = mount(FileTree, { props: { fs, root: "/proj", showHidden: false } });
+    await flushPromises();
+
+    await w.find('.node[data-path="/proj/README.md"]').trigger("contextmenu");
+
+    const buttons = w.findAll('[data-test="file-tree-menu"] button');
+    expect(buttons.length).toBeGreaterThan(0);
+    expect(buttons.every((button) => button.find("svg.ctx-icon").exists())).toBe(true);
+  });
+
   it("context menu 'send to terminal' calls context.send with the node path", async () => {
     const context = makeStubContext();
     const w = mount(FileTree, { props: { fs, root: "/proj", showHidden: false, context } });

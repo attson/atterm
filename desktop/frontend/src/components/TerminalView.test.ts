@@ -940,7 +940,8 @@ describe("TerminalView right-click menu", () => {
     expect(source).toContain('@click="onMenuClear"');
     expect(source).toMatch(/function\s+onMenuClear\s*\(\s*\)/);
     expect(source).toContain("term.clear()");
-    expect(source).toMatch(/const\s+MENU_HEIGHT\s*=\s*150/);
+    expect(source).not.toMatch(/const\s+MENU_HEIGHT/);
+    expect(source).toContain("menuRef.value.getBoundingClientRect()");
   });
 
   test("renders Open Link / Copy Link buttons gated by menuLinkHit", () => {
@@ -949,6 +950,28 @@ describe("TerminalView right-click menu", () => {
     expect(source).toContain('v-if="menuLinkHit"');
     expect(source).toContain('@click="onMenuOpenLink"');
     expect(source).toContain('@click="onMenuCopyLink"');
+  });
+
+  test("renders icons for built-ins and an aligned placeholder for plugin items", () => {
+    expect(source).toContain('class="ctx-icon"');
+    expect(source).toContain('class="ctx-icon-placeholder"');
+    expect(source).toMatch(/v-for="item in pluginMenuItems"[\s\S]*?ctx-icon-placeholder/);
+  });
+
+  test("offers explicit OS reveal only for a resolved local path", () => {
+    expect(source).toMatch(/const\s+menuRevealPath\s*=\s*computed/);
+    expect(source).toContain("props.isLocalSession");
+    expect(source).toContain("platform.pluginHost");
+    expect(source).toContain("resolvePathForReveal(hit, cachedHomeDir, cwd)");
+    expect(source).toContain('v-if="menuRevealPath"');
+    expect(source).toContain('@click="onMenuRevealInOS"');
+    expect(source).toContain("platform.pluginHost.fs.revealInOS(path)");
+  });
+
+  test("reclamps from actual dimensions after async plugin items arrive", () => {
+    expect(source).toContain("await nextTick()");
+    expect(source).toContain("menuRef.value.getBoundingClientRect()");
+    expect(source).toMatch(/await collectContextMenuItems[\s\S]*?pluginMenuItems\.value\s*=\s*items[\s\S]*?positionContextMenu/);
   });
 
   test("computes link hit during openContextMenu and resets on close", () => {

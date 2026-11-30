@@ -350,6 +350,7 @@ export const zhCN = {
     contextMenu: {
       openLink: "打开链接",
       copyLink: "复制链接",
+      revealInOS: "在系统文件管理器中显示",
     },
     resize: "适配终端尺寸",
     link: {
@@ -1772,6 +1773,12 @@ export const zhCN = {
       unpinFollow: "取消固定（跟随活动面板）",
       showHidden: "显示隐藏文件",
       showLineNumbers: "在编辑器中显示行号",
+      undo: "撤销",
+      redo: "重做",
+      cut: "剪切",
+      selectAll: "全选",
+      copyFailed: "无法复制所选文本",
+      clipboardNoText: "剪贴板中没有可粘贴的纯文本",
       refresh: "刷新目录",
       sortBy: "排序",
       sortName: "名称",
@@ -1835,6 +1842,7 @@ export const zhCN = {
       closeAll: "关闭全部",
       bulkCloseDirty: "有未保存文件未关闭。",
       sendToTerminal: "终端引用",
+      revealInOS: "在系统文件管理器中显示",
       pathCopied: "路径已复制",
       moveToTrash: "移到回收站",
       confirmTrash: "把 {name} 移到回收站？",

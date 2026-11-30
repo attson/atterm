@@ -1,7 +1,7 @@
 # 组件样式规范
 
 > **Audience**: 改 atterm 前端 UI 的工程师
-> **Last updated**: 2026-11-16
+> **Last updated**: 2026-11-30
 > **Status**: stable
 > **See also**: [conventions.md](./conventions.md) · [protocol.md](./protocol.md) · [session-bar-pin-design](../superpowers/specs/2026-07-20-session-bar-pin-design.md) · [sidebar-search-design](../superpowers/specs/2026-07-24-sidebar-search-design.md)
 
@@ -167,6 +167,19 @@ Admin 是共享 `App.vue` 内的工作视图，不是独立营销页或第二套
 - Header 标题沿用 14px / 600 / uppercase / letter spacing / `--fg-dim`。
 - Footer 动作靠右，按钮高度 32px。
 - 嵌套确认弹窗 z-index 要高于父 dialog，并保持同一视觉语言。
+
+### Context menu
+
+- 内建动作使用语义对应的 Lucide 图标，保持固定图标列；右侧快捷键或 checkbox
+  单独对齐，不能退回纯文字菜单。插件贡献项没有 icon 契约时保留等宽占位，不伪造
+  语义图标。
+- fixed-position 菜单先按触发坐标渲染，再用真实 `getBoundingClientRect()` 尺寸钳制到
+  viewport；不能用固定宽高估算。异步追加插件项或其它会改变菜单尺寸的内容后必须
+  重新测量并钳制。
+- Teleport 到 `body` 的插件菜单不会继承插件容器上的 CSS custom properties；菜单根节点
+  必须同时携带当前主题 class/token scope，确保亮色与深色主题都使用正确 palette。
+- 点击外部和 `Escape` 必须关闭菜单；异步加载结果要绑定本次打开的 generation，已经
+  关闭或被新菜单替代后不得重新填充旧菜单。
 
 ## Terminal / Pane UI
 

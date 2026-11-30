@@ -36,6 +36,8 @@ export interface FileSystemBridge {
   unwatchDir(id: number | string): Promise<void>;
   readFile(path: string, maxBytes?: number): Promise<FileContent>;
   fileMeta(path: string): Promise<FileMetaInfo>;
+  /** Present only when paths belong to this machine's desktop filesystem. */
+  revealInOS?(path: string): Promise<void>;
   openExternal(path: string): Promise<void>;
   assetUrlFor(path: string): Promise<string>;
   onDirChanged(handler: (path: string) => void): () => void;
@@ -63,6 +65,7 @@ export function createLocalFSBridge(pluginHost: PluginHostBridge, events?: Event
     },
     readFile: (path, maxBytes) => pluginHost.fs.readFile(path, maxBytes),
     fileMeta: (path) => pluginHost.fs.fileMeta(path),
+    revealInOS: (path) => pluginHost.fs.revealInOS(path),
     openExternal: (path) => pluginHost.fs.openExternal(path),
     assetUrlFor: (path) => Promise.resolve(pluginHost.fs.assetUrlFor(path)),
     onDirChanged: (handler) => events?.on("plugin-fs:dir-changed", (data) => {

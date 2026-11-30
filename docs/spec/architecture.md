@@ -1,7 +1,7 @@
 # 架构规范
 
 > **Audience**: 理解 atterm 系统整体结构的工程师
-> **Last updated**: 2026-11-16
+> **Last updated**: 2026-11-30
 > **Status**: stable
 > **See also**: [auth.md](./auth.md) · [protocol.md](./protocol.md) · [feishu.md](./feishu.md) · [conventions.md](./conventions.md) · [component-style.md](./component-style.md) · [site.md](./site.md)
 
@@ -724,6 +724,12 @@ desktop/frontend/src/
 │                          translate
 └── i18n/                  desktop 前端中英 messages + useI18n()
 ```
+
+File Explorer 的数据源边界统一由 `FileSystemBridge` 表达。本机桥通过可选能力
+`revealInOS?(path)` 声明路径属于当前桌面 OS，可在系统文件管理器中定位；remote-session
+与 SFTP bridge 不实现该能力，因此文件树和编辑器只按能力是否存在展示入口，不按
+`identity` 猜测来源。终端的同类入口还必须同时满足本机会话、desktop `pluginHost` 可用
+以及命中非 HTTP 的可解析路径，远程路径不得提交给本机文件管理器。
 
 saved-host SSH 的 alias 与 `terminal_appearance` 随 `ssh_hosts_encrypted` 同步，但连接
 建立后会深拷贝进该 session 的 metadata。relay 账号路径把两者放进

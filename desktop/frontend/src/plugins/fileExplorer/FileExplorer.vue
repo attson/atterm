@@ -564,7 +564,9 @@ const explorerTheme = computed<"dimmed" | "light">(() =>
             :read-only="readOnlySession"
             :theme="explorerTheme"
             :view-mode="activeViewMode"
+            :show-toast="context.showToast"
             @dirty-change="onDirtyChange"
+            @toggle-show-line-numbers="(v: boolean) => saveViewOption('showLineNumbers', v)"
           />
           <div v-else class="placeholder">{{ t("plugins.fileExplorer.selectFile") }}</div>
         </div>

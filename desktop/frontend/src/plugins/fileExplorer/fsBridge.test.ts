@@ -10,6 +10,7 @@ function pluginHost(): PluginHostBridge {
       unwatchDir: vi.fn(),
       readFile: vi.fn(),
       fileMeta: vi.fn(),
+      revealInOS: vi.fn(),
       openExternal: vi.fn(),
       assetUrlFor: vi.fn(),
       writeFile: vi.fn().mockResolvedValue({ path: "/x", size: 0, modTime: 0, isBinary: false }),
@@ -49,6 +50,16 @@ describe("createLocalFSBridge", () => {
     const bridge = createLocalFSBridge(host);
     await bridge.remove("/x", true);
     expect(host.fs.remove).toHaveBeenCalledWith("/x", true);
+  });
+
+  it("exposes the local-only file-manager reveal capability", async () => {
+    const host = pluginHost();
+    const bridge = createLocalFSBridge(host);
+
+    await bridge.revealInOS?.("/project/README.md");
+
+    expect(bridge.revealInOS).toBeTypeOf("function");
+    expect(host.fs.revealInOS).toHaveBeenCalledWith("/project/README.md");
   });
 
   it("forwards plugin filesystem directory-change events", () => {

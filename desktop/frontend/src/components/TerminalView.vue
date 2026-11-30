@@ -98,7 +98,21 @@ import TerminalSearchBar from "./TerminalSearchBar.vue";
 import SessionInputHistoryPanel from "./SessionInputHistoryPanel.vue";
 import SnippetRunPanel from "./SnippetRunPanel.vue";
 import VoiceInputControl from "./VoiceInputControl.vue";
-import { ClipboardPaste, Cloud, History, Play, ServerCog } from "lucide-vue-next";
+import {
+  ClipboardPaste,
+  Cloud,
+  Copy,
+  Eraser,
+  ExternalLink,
+  FolderSearch,
+  History,
+  Link2,
+  Maximize2,
+  PanelTopOpen,
+  Play,
+  Send,
+  ServerCog,
+} from "lucide-vue-next";
 import type { MessageKey } from "../i18n";
 import { createPromptDraftTracker, isCodexOrClaudeCommand, isPromptDraftInputData } from "../lib/promptDraft";
 import type { SnippetSessionTarget, SnippetSessionTargetRegistry } from "../lib/snippetSessionTargets";
@@ -677,6 +691,13 @@ function resolveInputHistoryImage(
   return imagePreviewDisposer?.resolveHistoryImage(text, submittedAtUnixMS, occurrence) ?? null;
 }
 let cachedHomeDir = "";
+const menuRevealPath = computed(() => {
+  if (!props.isLocalSession || !platform.pluginHost || !menuLinkHit.value) return null;
+  const hit = normalizeLinkMatch(menuLinkHit.value);
+  if (!hit || hit.kind === "http") return null;
+  const cwd = liveCwd.value ?? props.currentCwd;
+  return resolvePathForReveal(hit, cachedHomeDir, cwd);
+});
 // Press origin of the most recent left mousedown on the terminal grid, used to
 // distinguish a plain link click from the end of a drag-select in mouseup.
 let linkClickDownPos: { x: number; y: number } | null = null;
@@ -767,9 +788,6 @@ type ScrollPosition = {
 function isLiveTerminal(): boolean {
   return isAlive && term !== null && termContainer.value !== null;
 }
-
-const MENU_WIDTH = 150;
-const MENU_HEIGHT = 150;
 
 const menuCanPaste = computed(() => isPasteAllowed(status.value, props.remotePermission));
 const menuCanSend = computed(() =>
@@ -2031,28 +2049,46 @@ function onSelectionSend() {
 }
 
 function closeContextMenu() {
+  contextMenuGeneration++;
   menuOpen.value = false;
   pluginMenuItems.value = [];
   menuLinkHit.value = null;
 }
 
-async function openContextMenu(e: MouseEvent) {
-  if (!term) return;
+let contextMenuGeneration = 0;
+
+async function positionContextMenu() {
+  await nextTick();
+  if (!menuOpen.value || !menuRef.value) return;
+  const rect = menuRef.value.getBoundingClientRect();
   const pos = clampContextMenuPosition(
-    e.clientX,
-    e.clientY,
-    MENU_WIDTH,
-    MENU_HEIGHT,
+    menuAnchorX,
+    menuAnchorY,
+    rect.width,
+    rect.height,
     window.innerWidth,
     window.innerHeight,
   );
-  const selection = term.getSelection();
-  menuHasSelection.value = !!selection;
   menuX.value = pos.left;
   menuY.value = pos.top;
+}
+
+let menuAnchorX = 0;
+let menuAnchorY = 0;
+
+async function openContextMenu(e: MouseEvent) {
+  if (!term) return;
+  const request = ++contextMenuGeneration;
+  const selection = term.getSelection();
+  menuHasSelection.value = !!selection;
+  menuAnchorX = e.clientX;
+  menuAnchorY = e.clientY;
+  menuX.value = e.clientX;
+  menuY.value = e.clientY;
   pluginMenuItems.value = [];
   menuLinkHit.value = computeLinkHit(e);
   menuOpen.value = true;
+  await positionContextMenu();
 
   // Collect context-menu plugin items and append after the menu is shown.
   if (pluginContext) {
@@ -2067,7 +2103,10 @@ async function openContextMenu(e: MouseEvent) {
         logError("term", "failed to load context-menu plugin", { plugin: d.id, error: errText(err) });
       }
     }
-    pluginMenuItems.value = await collectContextMenuItems(enabledPlugins, pluginContext, selection);
+    const items = await collectContextMenuItems(enabledPlugins, pluginContext, selection);
+    if (request !== contextMenuGeneration || !menuOpen.value) return;
+    pluginMenuItems.value = items;
+    await positionContextMenu();
   }
 }
 
@@ -2132,6 +2171,18 @@ async function onMenuOpenLink() {
   closeContextMenu();
   if (!hit) return;
   await openLinkMatch(hit);
+}
+
+async function onMenuRevealInOS() {
+  const path = menuRevealPath.value;
+  closeContextMenu();
+  if (!path || !platform.pluginHost) return;
+  try {
+    await platform.pluginHost.fs.revealInOS(path);
+  } catch (err) {
+    logWarn("term", "reveal in OS failed", { path, error: errText(err) });
+    emit("toast", t("terminal.link.openFailed"));
+  }
 }
 
 async function openLinkMatch(hit: LinkMatch) {
@@ -3718,26 +3769,27 @@ watch(
         @mousedown.stop
         @click.stop
       >
-        <button v-if="menuLinkHit" class="term-context-item" @click="onMenuOpenLink">{{ t("terminal.contextMenu.openLink") }}</button>
-        <button v-if="menuLinkHit" class="term-context-item" @click="onMenuCopyLink">{{ t("terminal.contextMenu.copyLink") }}</button>
-        <button class="term-context-item" :disabled="!menuHasSelection" @click="onMenuCopy">{{ t("common.copy") }}</button>
-        <button class="term-context-item" :disabled="!menuCanPaste || pasteBusy" @click="onMenuPaste">{{ t("common.paste") }}</button>
-        <button class="term-context-item" :disabled="!menuCanSend" @click="onMenuSend">{{ t("terminal.sendSelection") }}</button>
-        <button class="term-context-item" @click="onMenuClear">{{ t("terminal.clearBuffer") }}</button>
-        <button class="term-context-item" :disabled="!menuCanResize" @click="onMenuResize">{{ t("terminal.resize") }}</button>
+        <button v-if="menuLinkHit" class="term-context-item" @click="onMenuOpenLink"><ExternalLink class="ctx-icon" /><span>{{ t("terminal.contextMenu.openLink") }}</span></button>
+        <button v-if="menuLinkHit" class="term-context-item" @click="onMenuCopyLink"><Link2 class="ctx-icon" /><span>{{ t("terminal.contextMenu.copyLink") }}</span></button>
+        <button v-if="menuRevealPath" class="term-context-item" data-test="term-reveal-in-os" @click="onMenuRevealInOS"><FolderSearch class="ctx-icon" /><span>{{ t("terminal.contextMenu.revealInOS") }}</span></button>
+        <button class="term-context-item" :disabled="!menuHasSelection" @click="onMenuCopy"><Copy class="ctx-icon" /><span>{{ t("common.copy") }}</span></button>
+        <button class="term-context-item" :disabled="!menuCanPaste || pasteBusy" @click="onMenuPaste"><ClipboardPaste class="ctx-icon" /><span>{{ t("common.paste") }}</span></button>
+        <button class="term-context-item" :disabled="!menuCanSend" @click="onMenuSend"><Send class="ctx-icon" /><span>{{ t("terminal.sendSelection") }}</span></button>
+        <button class="term-context-item" @click="onMenuClear"><Eraser class="ctx-icon" /><span>{{ t("terminal.clearBuffer") }}</span></button>
+        <button class="term-context-item" :disabled="!menuCanResize" @click="onMenuResize"><Maximize2 class="ctx-icon" /><span>{{ t("terminal.resize") }}</span></button>
         <button
           v-if="canDetach"
           class="term-context-item"
           data-test="term-detach"
           @click="emit('detach'); closeContextMenu()"
-        >{{ t("terminal.detachToTab") }}</button>
+        ><PanelTopOpen class="ctx-icon" /><span>{{ t("terminal.detachToTab") }}</span></button>
         <button
           v-for="item in pluginMenuItems"
           :key="item.id"
           class="term-context-item"
           :disabled="item.disabled"
           @click="item.onClick(); closeContextMenu()"
-        >{{ item.label }}</button>
+        ><span class="ctx-icon-placeholder" aria-hidden="true"></span><span>{{ item.label }}</span></button>
       </div>
     </Teleport>
     <VoiceInputControl
@@ -4754,8 +4806,11 @@ watch(
 }
 .term-context-menu {
   position: fixed;
-  min-width: 150px;
-  padding: 6px;
+  min-width: 190px;
+  max-width: min(340px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 4px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: rgba(13, 17, 23, 0.96);
@@ -4763,6 +4818,10 @@ watch(
   z-index: 1000;
 }
 .term-context-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
   width: 100%;
   border: none;
   background: transparent;
@@ -4771,6 +4830,15 @@ watch(
   padding: 8px 10px;
   border-radius: 6px;
   cursor: pointer;
+}
+.term-context-item .ctx-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.8;
+}
+.ctx-icon-placeholder {
+  width: 15px;
+  height: 15px;
 }
 .term-context-item:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.06);

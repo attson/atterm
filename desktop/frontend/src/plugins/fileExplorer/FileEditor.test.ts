@@ -66,6 +66,28 @@ describe("FileEditor (dispatcher)", () => {
     expect(w.find('[data-test="kind-code"]').exists()).toBe(true);
   });
 
+  it("forwards the editor line-number toggle to its configuration owner", async () => {
+    (platform.pluginHost!.fs.fileMeta as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      path: "/x/main.go", size: 10, modTime: 1, isBinary: false,
+    });
+    const w = mount(FileEditor, {
+      props: { fs, path: "/x/main.go", showLineNumbers: false, theme: "dimmed", viewMode: "code" },
+      global: {
+        stubs: {
+          CodeEditor: {
+            emits: ["toggle-show-line-numbers"],
+            template: '<button data-test="toggle-lines" @click="$emit(\'toggle-show-line-numbers\', true)" />',
+          },
+        },
+      },
+    });
+    await flushPromises();
+
+    await w.find('[data-test="toggle-lines"]').trigger("click");
+
+    expect(w.emitted("toggle-show-line-numbers")).toEqual([[true]]);
+  });
+
   it("routes unknown-binary to BinaryBanner", async () => {
     const w = mountFE("/x/blob.dat", { size: 200, isBinary: true });
     await flushPromises();

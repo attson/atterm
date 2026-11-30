@@ -1,15 +1,40 @@
 <script lang="ts" setup>
-import { onMounted, onBeforeUnmount, ref, watch } from "vue";
-import { EditorState, type Extension } from "@codemirror/state";
+import { nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
-import { history, defaultKeymap, historyKeymap } from "@codemirror/commands";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  redo,
+  redoDepth,
+  selectAll,
+  undo,
+  undoDepth,
+} from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
+import {
+  ClipboardPaste,
+  Copy,
+  FolderSearch,
+  ListOrdered,
+  Redo2,
+  Save,
+  Scissors,
+  TextSelect,
+  Undo2,
+} from "lucide-vue-next";
 import { languageForPath } from "./languageMap";
 import { highlightExtensionFor } from "./highlight";
 import { useI18n } from "../../i18n/useI18n";
 import type { FileSystemBridge } from "./fsBridge";
+import { usePlatform } from "../../platform";
+import { copyTextToClipboard } from "../../lib/terminalCopy";
+import { clampContextMenuPosition } from "../../lib/terminalContextMenu";
+import { errText, logWarn } from "../../lib/log";
 
 const { t } = useI18n();
+const platform = usePlatform();
 
 const MAX_BYTES_FRONTEND = 2 * 1024 * 1024;
 
@@ -19,10 +44,12 @@ const props = withDefaults(defineProps<{
   showLineNumbers: boolean;
   readOnly?: boolean;
   theme: "dimmed" | "light";
-}>(), { readOnly: false });
+  showToast?: (message: string) => void;
+}>(), { readOnly: false, showToast: undefined });
 
 const emit = defineEmits<{
   (e: "dirty-change", dirty: boolean): void;
+  (e: "toggle-show-line-numbers", value: boolean): void;
 }>();
 
 const host = ref<HTMLDivElement | null>(null);
@@ -35,17 +62,27 @@ const conflict = ref<{ currentModTime: number } | null>(null);
 const saveError = ref<string>("");
 const cursor = ref({ line: 1, column: 1 });
 const saveState = ref<"idle" | "saving" | "saved">("idle");
+type EditorMenuState = {
+  x: number;
+  y: number;
+  hasSelection: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+};
+const contextMenu = ref<EditorMenuState | null>(null);
+const contextMenuEl = ref<HTMLElement | null>(null);
+const modKey = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 
 let view: EditorView | null = null;
 let off: (() => void) | null = null;
 let disposed = false;
 let loadGeneration = 0;
 let originalText = "";
+const lineNumbersCompartment = new Compartment();
 
 function isCurrent(
   fs: FileSystemBridge,
   path: string,
-  showLineNumbers: boolean,
   readOnly: boolean,
   theme: "dimmed" | "light",
   request: number,
@@ -54,7 +91,6 @@ function isCurrent(
     && loadGeneration === request
     && props.fs === fs
     && props.path === path
-    && props.showLineNumbers === showLineNumbers
     && props.readOnly === readOnly
     && props.theme === theme;
 }
@@ -118,10 +154,116 @@ function updateCursor(next: EditorView) {
   cursor.value = { line: line.number, column: pos - line.from + 1 };
 }
 
+function closeContextMenu() {
+  contextMenu.value = null;
+}
+
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape") closeContextMenu();
+}
+
+function openContextMenu(event: MouseEvent) {
+  event.preventDefault();
+  if (!view || state.value !== "ok") return;
+  const selection = view.state.selection.main;
+  contextMenu.value = {
+    x: event.clientX,
+    y: event.clientY,
+    hasSelection: selection.from !== selection.to,
+    canUndo: undoDepth(view.state) > 0,
+    canRedo: redoDepth(view.state) > 0,
+  };
+  void nextTick(() => {
+    if (!contextMenu.value || !contextMenuEl.value) return;
+    const rect = contextMenuEl.value.getBoundingClientRect();
+    const pos = clampContextMenuPosition(
+      contextMenu.value.x,
+      contextMenu.value.y,
+      rect.width,
+      rect.height,
+    );
+    contextMenu.value = { ...contextMenu.value, x: pos.left, y: pos.top };
+  });
+}
+
+function selectedText(editorState: EditorState): string {
+  const { from, to } = editorState.selection.main;
+  return from === to ? "" : editorState.sliceDoc(from, to);
+}
+
+async function copySelection(editorState: EditorState): Promise<boolean> {
+  const text = selectedText(editorState);
+  if (!text) return false;
+  const clipboard = platform.system.setClipboardText
+    ? { writeText: (value: string) => platform.system.setClipboardText!(value) }
+    : undefined;
+  return copyTextToClipboard(text, clipboard);
+}
+
+function showActionError(message: string) {
+  props.showToast?.(message);
+}
+
+async function onContextMenuAction(
+  action: "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll" | "save" | "toggleLineNumbers" | "revealInOS",
+) {
+  closeContextMenu();
+  const currentView = view;
+  if (!currentView) return;
+  const actionState = currentView.state;
+  try {
+    if (action === "undo") { if (!props.readOnly) undo(currentView); return; }
+    if (action === "redo") { if (!props.readOnly) redo(currentView); return; }
+    if (action === "selectAll") { selectAll(currentView); return; }
+    if (action === "copy") {
+      if (!await copySelection(actionState)) showActionError(t("plugins.fileExplorer.copyFailed"));
+      return;
+    }
+    if (action === "cut") {
+      if (props.readOnly || !await copySelection(actionState)) {
+        if (!props.readOnly) showActionError(t("plugins.fileExplorer.copyFailed"));
+        return;
+      }
+      if (view !== currentView || currentView.state !== actionState) return;
+      const { from, to } = actionState.selection.main;
+      currentView.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+      return;
+    }
+    if (action === "paste") {
+      if (props.readOnly) return;
+      const payload = await platform.system.getClipboardPaste();
+      if (payload.kind !== "text" || typeof payload.text !== "string" || !payload.text) {
+        showActionError(t("plugins.fileExplorer.clipboardNoText"));
+        return;
+      }
+      if (view !== currentView || currentView.state !== actionState) return;
+      const { from, to } = actionState.selection.main;
+      currentView.dispatch({
+        changes: { from, to, insert: payload.text },
+        selection: { anchor: from + payload.text.length },
+      });
+      return;
+    }
+    if (action === "save") { await save(); return; }
+    if (action === "toggleLineNumbers") {
+      emit("toggle-show-line-numbers", !props.showLineNumbers);
+      return;
+    }
+    if (action === "revealInOS") {
+      await props.fs.revealInOS?.(props.path);
+    }
+  } catch (err) {
+    logWarn("file-explorer", `editor context action ${action} failed`, {
+      path: props.path,
+      error: errText(err),
+    });
+    showActionError(errText(err));
+  }
+}
+
 async function load() {
   const fs = props.fs;
   const path = props.path;
-  const showLineNumbers = props.showLineNumbers;
   const readOnly = props.readOnly;
   const theme = props.theme;
   const request = ++loadGeneration;
@@ -131,13 +273,13 @@ async function load() {
   view = null;
   try {
     const meta = (await fs.fileMeta(path)) as { size: number; modTime: number; isBinary: boolean };
-    if (!isCurrent(fs, path, showLineNumbers, readOnly, theme, request)) return;
+    if (!isCurrent(fs, path, readOnly, theme, request)) return;
     loadedAt.value = meta.modTime;
     reloadPending.value = false;
     if (meta.isBinary) { state.value = "binary"; setDirty(false); return; }
     if (meta.size > MAX_BYTES_FRONTEND) { state.value = "tooLarge"; setDirty(false); return; }
     const result = (await fs.readFile(path, MAX_BYTES_FRONTEND)) as { data: unknown };
-    if (!isCurrent(fs, path, showLineNumbers, readOnly, theme, request)) return;
+    if (!isCurrent(fs, path, readOnly, theme, request)) return;
     const text = decodeFileBytes(result.data);
 
     originalText = text;
@@ -176,16 +318,16 @@ async function load() {
     ];
     if (!props.readOnly) exts.push(saveKey);
     if (props.readOnly) exts.push(EditorState.readOnly.of(true));
-    if (showLineNumbers) exts.push(lineNumbers());
     const langExt = await languageForPath(path);
     if (langExt) exts.push(langExt);
+    exts.push(lineNumbersCompartment.of(props.showLineNumbers ? lineNumbers() : []));
 
-    if (!isCurrent(fs, path, showLineNumbers, readOnly, theme, request) || !host.value) return;
+    if (!isCurrent(fs, path, readOnly, theme, request) || !host.value) return;
     const nextView = new EditorView({
       state: EditorState.create({ doc: text, extensions: exts }),
       parent: host.value,
     });
-    if (!isCurrent(fs, path, showLineNumbers, readOnly, theme, request)) {
+    if (!isCurrent(fs, path, readOnly, theme, request)) {
       nextView.destroy();
       return;
     }
@@ -194,7 +336,7 @@ async function load() {
     saveState.value = "idle";
     state.value = "ok";
   } catch (err) {
-    if (!isCurrent(fs, path, showLineNumbers, readOnly, theme, request)) return;
+    if (!isCurrent(fs, path, readOnly, theme, request)) return;
     state.value = "error";
     errorMsg.value = (err as Error).message;
   }
@@ -262,12 +404,18 @@ onMounted(() => {
   disposed = false;
   void load();
   subscribeToDirChanges(props.fs);
+  document.addEventListener("pointerdown", closeContextMenu);
+  document.addEventListener("keydown", onDocumentKeydown);
 });
 
 watch(
-  () => [props.path, props.fs, props.showLineNumbers, props.readOnly, props.theme],
+  () => [props.path, props.fs, props.readOnly, props.theme],
   () => { void load(); },
 );
+
+watch(() => props.showLineNumbers, (show) => {
+  view?.dispatch({ effects: lineNumbersCompartment.reconfigure(show ? lineNumbers() : []) });
+});
 
 watch(() => props.fs, (fs) => subscribeToDirChanges(fs));
 
@@ -277,6 +425,8 @@ onBeforeUnmount(() => {
   view?.destroy();
   view = null;
   if (off) off();
+  document.removeEventListener("pointerdown", closeContextMenu);
+  document.removeEventListener("keydown", onDocumentKeydown);
 });
 
 // testAppend is used by unit tests to simulate a doc edit without a live
@@ -286,6 +436,15 @@ defineExpose({
   testAppend: (text: string) => {
     if (!view) return;
     view.dispatch({ changes: { from: view.state.doc.length, insert: text } });
+  },
+  testDoc: () => view?.state.doc.toString() ?? "",
+  testUndo: () => view ? undo(view) : false,
+  testSelect: (from: number, to: number) => {
+    view?.dispatch({ selection: { anchor: from, head: to } });
+  },
+  testSelection: () => {
+    const selection = view?.state.selection.main;
+    return { from: selection?.from ?? 0, to: selection?.to ?? 0 };
   },
 });
 </script>
@@ -317,7 +476,7 @@ defineExpose({
     <div v-else-if="state === 'binary'" class="banner muted">{{ t("plugins.fileExplorer.binary") }}</div>
     <div v-else-if="state === 'error'" class="banner err">{{ t("plugins.fileExplorer.errorPrefix", { message: errorMsg }) }}</div>
     <div v-else-if="state === 'loading'" class="banner muted">{{ t("common.loading") }}</div>
-    <div v-show="state === 'ok'" ref="host" class="cm-host" />
+    <div v-show="state === 'ok'" ref="host" class="cm-host" @contextmenu="openContextMenu" />
     <div v-if="state === 'ok'" class="editor-status" data-test="editor-status">
       <span>Ln {{ cursor.line }}, Col {{ cursor.column }}</span>
       <span>{{ path.split('/').pop() }}</span>
@@ -325,6 +484,30 @@ defineExpose({
       <span v-else-if="saveState === 'saving'">{{ t("plugins.fileExplorer.saving") }}</span>
       <span v-else-if="saveState === 'saved'">{{ t("plugins.fileExplorer.saved") }}</span>
     </div>
+    <Teleport to="body">
+      <div
+        v-if="contextMenu"
+        ref="contextMenuEl"
+        class="editor-context-menu"
+        :class="theme === 'light' ? 'fe-theme-light' : 'fe-theme-dimmed'"
+        data-test="code-editor-menu"
+        :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
+        @pointerdown.stop
+        @click.stop
+      >
+        <button data-test="editor-menu-undo" :disabled="readOnly || !contextMenu.canUndo" @click="onContextMenuAction('undo')"><Undo2 class="ctx-icon" /><span>{{ t("plugins.fileExplorer.undo") }}</span><span class="ctx-shortcut">{{ modKey }}Z</span></button>
+        <button data-test="editor-menu-redo" :disabled="readOnly || !contextMenu.canRedo" @click="onContextMenuAction('redo')"><Redo2 class="ctx-icon" /><span>{{ t("plugins.fileExplorer.redo") }}</span><span class="ctx-shortcut">{{ modKey }}Shift+Z</span></button>
+        <hr />
+        <button data-test="editor-menu-cut" :disabled="readOnly || !contextMenu.hasSelection" @click="onContextMenuAction('cut')"><Scissors class="ctx-icon" /><span>{{ t("plugins.fileExplorer.cut") }}</span><span class="ctx-shortcut">{{ modKey }}X</span></button>
+        <button data-test="editor-menu-copy" :disabled="!contextMenu.hasSelection" @click="onContextMenuAction('copy')"><Copy class="ctx-icon" /><span>{{ t("plugins.fileExplorer.copy") }}</span><span class="ctx-shortcut">{{ modKey }}C</span></button>
+        <button data-test="editor-menu-paste" :disabled="readOnly" @click="onContextMenuAction('paste')"><ClipboardPaste class="ctx-icon" /><span>{{ t("plugins.fileExplorer.paste") }}</span><span class="ctx-shortcut">{{ modKey }}V</span></button>
+        <button data-test="editor-menu-select-all" @click="onContextMenuAction('selectAll')"><TextSelect class="ctx-icon" /><span>{{ t("plugins.fileExplorer.selectAll") }}</span><span class="ctx-shortcut">{{ modKey }}A</span></button>
+        <hr />
+        <button data-test="editor-menu-save" :disabled="readOnly" @click="onContextMenuAction('save')"><Save class="ctx-icon" /><span>{{ t("plugins.fileExplorer.save") }}</span><span class="ctx-shortcut">{{ modKey }}S</span></button>
+        <button data-test="editor-menu-toggle-line-numbers" role="menuitemcheckbox" :aria-checked="showLineNumbers ? 'true' : 'false'" @click="onContextMenuAction('toggleLineNumbers')"><ListOrdered class="ctx-icon" /><span>{{ t("plugins.fileExplorer.showLineNumbers") }}</span><span class="ctx-check">{{ showLineNumbers ? "✓" : "" }}</span></button>
+        <button v-if="fs.revealInOS" data-test="editor-menu-reveal-in-os" @click="onContextMenuAction('revealInOS')"><FolderSearch class="ctx-icon" /><span>{{ t("plugins.fileExplorer.revealInOS") }}</span></button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -407,4 +590,46 @@ defineExpose({
   border-radius: 3px;
   cursor: pointer;
 }
+.editor-context-menu {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  min-width: 230px;
+  max-width: min(340px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid var(--ed-border, #444c56);
+  border-radius: 4px;
+  background: var(--ed-shell-bg, #22272e);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.editor-context-menu button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ed-row-fg, #adbac7);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.editor-context-menu button:hover:not(:disabled) { background: var(--ed-row-hover, rgba(255, 255, 255, 0.06)); }
+.editor-context-menu button:disabled { cursor: default; opacity: 0.45; }
+.editor-context-menu hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--ed-border, #444c56);
+}
+.editor-context-menu .ctx-icon { width: 15px; height: 15px; stroke-width: 1.8; }
+.editor-context-menu .ctx-shortcut,
+.editor-context-menu .ctx-check { color: var(--ed-muted, rgba(173, 186, 199, 0.58)); }
+.editor-context-menu .ctx-check { min-width: 10px; color: var(--ed-tab-active-bar, #539bf5); }
 </style>

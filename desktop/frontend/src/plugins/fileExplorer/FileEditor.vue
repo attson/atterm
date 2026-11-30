@@ -16,6 +16,7 @@ const props = withDefaults(defineProps<{
   showLineNumbers: boolean;
   readOnly?: boolean;
   theme: "dimmed" | "light";
+  showToast?: (message: string) => void;
   /** Dual-mode toggle for kinds with both source and rendered views
    *  (SVG: code↔image; markdown: code↔rendered HTML). Ignored for
    *  single-view kinds. */
@@ -24,6 +25,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (e: "dirty-change", dirty: boolean): void;
+  (e: "toggle-show-line-numbers", value: boolean): void;
 }>();
 
 const codeEditorRef = ref<{ save: () => Promise<boolean> } | null>(null) as Ref<{ save: () => Promise<boolean> } | null>;
@@ -84,7 +86,9 @@ onBeforeUnmount(() => {
         :show-line-numbers="showLineNumbers"
         :read-only="readOnly"
         :theme="theme"
+        :show-toast="showToast"
         @dirty-change="(v: boolean) => emit('dirty-change', v)"
+        @toggle-show-line-numbers="(v: boolean) => emit('toggle-show-line-numbers', v)"
       />
     </template>
     <template v-else-if="kind === 'image' || (kind === 'svg' && viewMode === 'render')">

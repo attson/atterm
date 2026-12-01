@@ -64,9 +64,10 @@ describe('prompt draft tracker', () => {
 })
 
 describe('prompt suggestion helpers', () => {
-  it('only recognizes Codex and Claude launch commands through common wrappers', () => {
+  it('only recognizes Codex, Claude, and agy launch commands through common wrappers', () => {
     expect(isCodexOrClaudeCommand('codex --full-auto')).toBe(true)
     expect(isCodexOrClaudeCommand('env FOO=1 sudo /opt/bin/claude --permission-mode plan')).toBe(true)
+    expect(isCodexOrClaudeCommand('agy --model flash')).toBe(true)
     expect(isCodexOrClaudeCommand('aider')).toBe(false)
     expect(isCodexOrClaudeCommand('echo codex')).toBe(false)
   })

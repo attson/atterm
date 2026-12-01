@@ -34,8 +34,15 @@ type HookAdapter interface {
 	Parse(hookInput json.RawMessage, hookVersion string) (WaitingInputEvent, bool)
 }
 
+// turnParser is implemented by adapters that stream structured per-turn events
+// into the Feishu anchor card.
+type turnParser interface {
+	ParseTurn(raw json.RawMessage, hookVersion string) (TurnEvent, bool)
+}
+
 var hookAdapters = map[string]HookAdapter{
 	"claude-code": &claudeCodeAdapter{},
+	"agy":         &agyAdapter{},
 }
 
 // LookupHookAdapter returns the registered adapter for an agent_kind.

@@ -67,15 +67,22 @@ type WaitingDispatcher interface {
 // reconstructed, but the same HookServer keeps running on the same port —
 // otherwise the ATTERM_HOOK_ENDPOINT baked into already-spawned PTYs would go
 // stale. Only the dispatcher it forwards to is replaced via SetDispatcher.
+type agyPromptKey struct {
+	conversationID  string
+	initialNumSteps int
+	prompt          string
+}
+
 type HookServer struct {
-	mu         sync.RWMutex
-	disp       WaitingDispatcher
-	sessions   SessionLookup
-	taskSink   TaskStateSink
-	codex      CodexSessionResolver
-	aiSink     AISessionIdentitySink
-	promptSink PromptSink
-	onSuspect  func()
+	mu            sync.RWMutex
+	disp          WaitingDispatcher
+	sessions      SessionLookup
+	taskSink      TaskStateSink
+	codex         CodexSessionResolver
+	aiSink        AISessionIdentitySink
+	promptSink    PromptSink
+	onSuspect     func()
+	lastAgyPrompt map[uuid.UUID]agyPromptKey
 }
 
 type hookNotifyRequest struct {
@@ -289,7 +296,19 @@ func (h *HookServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	promptRecognized := false
 	promptFieldPresent := hookHasPromptField(req.HookInput)
-	if prompt, ok := promptForHook(req.AgentKind, req.HookInput); ok {
+	agyDuplicatePrompt := false
+	if prompt, key, isAgyPrompt := agyPromptForHook(req.AgentKind, req.HookInput); isAgyPrompt {
+		if h.isDuplicateAgyPrompt(sid, key) {
+			agyDuplicatePrompt = true
+		} else {
+			promptRecognized = true
+			if sink := h.promptHistorySink(); sink != nil {
+				if err := sink.RecordPrompt(sid, prompt); err != nil {
+					logging.Warn("prompt-history", "record hook prompt: %v", err)
+				}
+			}
+		}
+	} else if prompt, ok := promptForHook(req.AgentKind, req.HookInput); ok {
 		promptRecognized = true
 		if sink := h.promptHistorySink(); sink != nil {
 			if err := sink.RecordPrompt(sid, prompt); err != nil {
@@ -332,29 +351,32 @@ func (h *HookServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// AI streaming path: ParseTurn is independent of Parse — a hook event may
-	// match the streaming path (UserPromptSubmit, Stop, Pre/PostToolUse) without
-	// matching the WaitingInput path, and vice versa. Type-assert to
-	// *claudeCodeAdapter since only that adapter has ParseTurn today; unknown
-	// adapters fall through silently.
+	// match the streaming path (UserPromptSubmit, PreInvocation, Stop,
+	// Pre/PostToolUse) without matching the WaitingInput path, and vice versa.
 	dispatchedTurn := false
-	if ccAdapter, ok := adapter.(*claudeCodeAdapter); ok {
-		if turn, hasTurn := ccAdapter.ParseTurn(req.HookInput, req.HookVersion); hasTurn {
-			logging.Debug("feishu-hook", "parse=turn sid=%s kind=%v tool=%q text_len=%d",
-				sid, turn.Kind, turn.ToolName, len(turn.Text))
-			// Stop kind=1 with empty text means our transcript fallback didn't
-			// recover a body. Surface the raw payload (truncated) once per
-			// occurrence so we can see whether claude omitted transcript_path
-			// or it points somewhere we couldn't read.
-			if turn.Kind == TurnAssistantFinal && len(turn.Text) == 0 && !promptFieldPresent {
-				preview := string(req.HookInput)
-				if len(preview) > 400 {
-					preview = preview[:400] + "…"
-				}
-				logging.Debug("feishu-hook", "stop_empty_body sid=%s payload=%s", sid, preview)
+	if tp, ok := adapter.(turnParser); ok {
+		if turn, hasTurn := tp.ParseTurn(req.HookInput, req.HookVersion); hasTurn {
+			if agyDuplicatePrompt && turn.Kind == TurnUserPrompt {
+				hasTurn = false
 			}
-			if disp := h.dispatcher(); disp != nil {
-				disp.DispatchTurn(sid.String(), turn)
-				dispatchedTurn = true
+			if hasTurn {
+				logging.Debug("feishu-hook", "parse=turn sid=%s kind=%v tool=%q text_len=%d",
+					sid, turn.Kind, turn.ToolName, len(turn.Text))
+				// Stop kind=1 with empty text means our transcript fallback didn't
+				// recover a body. Surface the raw payload (truncated) once per
+				// occurrence so we can see whether the CLI omitted transcript_path
+				// or it points somewhere we couldn't read.
+				if turn.Kind == TurnAssistantFinal && len(turn.Text) == 0 && !promptFieldPresent {
+					preview := string(req.HookInput)
+					if len(preview) > 400 {
+						preview = preview[:400] + "…"
+					}
+					logging.Debug("feishu-hook", "stop_empty_body sid=%s payload=%s", sid, preview)
+				}
+				if disp := h.dispatcher(); disp != nil {
+					disp.DispatchTurn(sid.String(), turn)
+					dispatchedTurn = true
+				}
 			}
 		}
 	}
@@ -400,6 +422,26 @@ func codexConversationIDForHook(raw json.RawMessage) (string, aiIdentityStatus) 
 }
 
 func aiSessionIdentityForHook(agentKind string, raw json.RawMessage) (kind, sessionID string, status aiIdentityStatus) {
+	if agentKind == "agy" {
+		var payload struct {
+			HookEventName  string `json:"hookEventName"`
+			ConversationID string `json:"conversationId"`
+		}
+		if json.Unmarshal(raw, &payload) != nil {
+			return "", "", aiIdentityInvalidJSON
+		}
+		if payload.HookEventName != "SessionStart" && payload.HookEventName != "PreInvocation" {
+			return "", "", aiIdentityNotSessionStart
+		}
+		if strings.TrimSpace(payload.ConversationID) == "" {
+			return "", "", aiIdentityMissingID
+		}
+		id, err := uuid.Parse(strings.TrimSpace(payload.ConversationID))
+		if err != nil || id == uuid.Nil {
+			return "", "", aiIdentityInvalidID
+		}
+		return "agy", id.String(), aiIdentityValid
+	}
 	if agentKind != "codex" {
 		return "", "", aiIdentityNotSessionStart
 	}
@@ -423,6 +465,44 @@ func aiSessionIdentityForHook(agentKind string, raw json.RawMessage) (kind, sess
 	return "codex", id.String(), aiIdentityValid
 }
 
+func (h *HookServer) isDuplicateAgyPrompt(sid uuid.UUID, key agyPromptKey) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.lastAgyPrompt == nil {
+		h.lastAgyPrompt = make(map[uuid.UUID]agyPromptKey)
+	}
+	if prev, ok := h.lastAgyPrompt[sid]; ok && prev == key {
+		return true
+	}
+	h.lastAgyPrompt[sid] = key
+	return false
+}
+
+func agyPromptForHook(agentKind string, raw json.RawMessage) (string, agyPromptKey, bool) {
+	if agentKind != "agy" {
+		return "", agyPromptKey{}, false
+	}
+	var payload struct {
+		HookEventName   string `json:"hookEventName"`
+		ConversationID  string `json:"conversationId"`
+		LastUserInput   string `json:"lastUserInput"`
+		InvocationNum   int    `json:"invocationNum"`
+		InitialNumSteps int    `json:"initialNumSteps"`
+	}
+	if json.Unmarshal(raw, &payload) != nil || payload.HookEventName != "PreInvocation" || payload.InvocationNum > 1 {
+		return "", agyPromptKey{}, false
+	}
+	prompt := strings.TrimSpace(payload.LastUserInput)
+	if prompt == "" {
+		return "", agyPromptKey{}, false
+	}
+	return prompt, agyPromptKey{
+		conversationID:  strings.TrimSpace(payload.ConversationID),
+		initialNumSteps: payload.InitialNumSteps,
+		prompt:          prompt,
+	}, true
+}
+
 func promptForHook(agentKind string, raw json.RawMessage) (string, bool) {
 	if agentKind != "claude-code" {
 		return "", false
@@ -442,6 +522,9 @@ func hookHasPromptField(raw json.RawMessage) bool {
 	if json.Unmarshal(raw, &payload) != nil {
 		return false
 	}
-	_, ok := payload["prompt"]
+	if _, ok := payload["prompt"]; ok {
+		return true
+	}
+	_, ok := payload["lastUserInput"]
 	return ok
 }

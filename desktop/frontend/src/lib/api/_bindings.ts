@@ -72,7 +72,7 @@ export interface NewSessionReq {
   // (recoveryRestore.ts). Go-side sniff (desktop/ai_sid_sniff.go) also sets
   // this after the child prints its prompt so resume works. Empty value
   // disables sniff + resume.
-  ai_kind?: "claude" | "codex" | "aider" | "";
+  ai_kind?: "claude" | "codex" | "aider" | "agy" | "";
   // Round-tripped from the previous run's snapshot during executeRestore.
   // Not used by Go to spawn the child — only the frontend injects the
   // resume command after prompt-ready.
@@ -401,7 +401,7 @@ export interface NewSessionResp {
 }
 
 export interface RecoveryAIInfo {
-  kind: "claude" | "codex" | "aider";
+  kind: "claude" | "codex" | "aider" | "agy";
   session_id?: string;
   captured_at_unix?: number;
 }
@@ -617,6 +617,8 @@ export interface HookInstallState {
   codex_settings_ok: boolean;
   codex_trust_path: string;
   codex_trust_ok: boolean;
+  agy_settings_path: string;
+  agy_settings_ok: boolean;
   last_error: string;
   last_check: string; // ISO timestamp (Go time.Time -> JSON string)
 }

@@ -54,32 +54,42 @@ func main() {
 		fmt.Println("atterm-hook dev")
 		os.Exit(0)
 	}
+	agentKind := agentKindFromArgs(os.Args[1:])
+	// Antigravity CLI (agy) expects every command hook to emit a JSON object on
+	// stdout; return "{}\n" on all exit paths so running agy inside or outside
+	// atterm never trips agy's hook parser.
+	exitClean := func() {
+		if agentKind == "agy" {
+			fmt.Println("{}")
+		}
+		os.Exit(0)
+	}
+
 	limited := io.LimitReader(os.Stdin, maxStdin+1)
 	body, err := io.ReadAll(limited)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atterm-hook: read stdin: %v\n", err)
-		os.Exit(0)
+		exitClean()
 	}
 	if len(body) > maxStdin {
 		fmt.Fprintf(os.Stderr, "atterm-hook: stdin too large (>%d), dropping\n", maxStdin)
-		os.Exit(0)
+		exitClean()
 	}
 	if len(body) == 0 {
-		os.Exit(0)
+		exitClean()
 	}
 
-	agentKind := agentKindFromArgs(os.Args[1:])
 	var sessionID string
 	if agentKind != "codex" {
 		sessionID = os.Getenv("ATTERM_SESSION_ID")
 		if sessionID == "" {
-			os.Exit(0)
+			exitClean()
 		}
 	}
 
 	endpoint := resolveEndpoint()
 	if endpoint == "" {
-		os.Exit(0)
+		exitClean()
 	}
 
 	req := hookNotifyRequest{
@@ -89,27 +99,34 @@ func main() {
 	}
 	if v := os.Getenv("CLAUDE_CODE_VERSION"); v != "" {
 		req.HookVersion = v
+	} else if agentKind == "agy" {
+		if v := os.Getenv("ANTIGRAVITY_LS_VERSION"); v != "" {
+			req.HookVersion = v
+		}
 	}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atterm-hook: encode: %v\n", err)
-		os.Exit(0)
+		exitClean()
 	}
 
 	client := &http.Client{Timeout: httpTimeout}
 	httpReq, err := http.NewRequest("POST", endpoint, bytes.NewReader(payload))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atterm-hook: new request: %v\n", err)
-		os.Exit(0)
+		exitClean()
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "atterm-hook: post: %v\n", err)
-		os.Exit(0)
+		exitClean()
 	}
 	defer resp.Body.Close()
+	if agentKind == "agy" {
+		fmt.Println("{}")
+	}
 }
 
 func resolveEndpoint() string {

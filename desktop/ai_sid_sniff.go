@@ -24,6 +24,7 @@ var aiSniffers = map[string]aiSniffSpec{
 	// fall back to re-running a recorded command, so there's nothing to resume
 	// without a precise id.
 	"aider": {ResumeArgs: func(_ string) []string { return nil }},
+	"agy":   {ResumeArgs: func(sid string) []string { return []string{"--resume", sid} }},
 }
 
 // computeResumeArgs picks the resume invocation for an AI pane. Returns nil
@@ -54,6 +55,8 @@ func computeResumeArgs(kind, sid, commandLine string) []string {
 	out := append([]string{kind}, args...)
 	if kind == "claude" {
 		out = append(out, claudePreservedFlags(commandLine)...)
+	} else if kind == "agy" {
+		out = append(out, agyPreservedFlags(commandLine)...)
 	}
 	return out
 }
@@ -133,6 +136,66 @@ func claudePreservedFlags(commandLine string) []string {
 	return out
 }
 
+var agyValueFlags = map[string]bool{
+	"--model":         true,
+	"--mode":          true,
+	"--effort":        true,
+	"--agent":         true,
+	"--project":       true,
+	"--settings":      true,
+	"--add-dir":       true,
+	"--log-file":      true,
+	"--input-format":  true,
+	"--output-format": true,
+	"--print-timeout": true,
+	"--json-schema":   true,
+}
+
+func agyPreservedFlags(commandLine string) []string {
+	tokens := strings.Fields(commandLine)
+	for len(tokens) > 0 {
+		t := tokens[0]
+		if envAssignFromCommand(t) || isAIWrapper(t) {
+			tokens = tokens[1:]
+			continue
+		}
+		break
+	}
+	if len(tokens) == 0 {
+		return nil
+	}
+	tokens = tokens[1:] // drop the agy binary token
+	var out []string
+	for i := 0; i < len(tokens); i++ {
+		t := tokens[i]
+		switch {
+		case t == "--resume" || t == "-r" || t == "--conversation":
+			if i+1 < len(tokens) && !strings.HasPrefix(tokens[i+1], "-") {
+				i++
+			}
+		case strings.HasPrefix(t, "--resume=") || strings.HasPrefix(t, "-r=") || strings.HasPrefix(t, "--conversation="):
+			// drop inline resume flag
+		case t == "--continue" || t == "-c":
+			// no value to drop
+		case t == "--print" || t == "-p":
+			// boolean print flag — drop
+		case t == "--prompt" || t == "--prompt-interactive" || t == "-i":
+			// prompt invocation — drop flag and its value if non-flag
+			if i+1 < len(tokens) && !strings.HasPrefix(tokens[i+1], "-") {
+				i++
+			}
+		case agyValueFlags[t]:
+			if i+1 < len(tokens) && !strings.HasPrefix(tokens[i+1], "-") {
+				out = append(out, t, tokens[i+1])
+				i++
+			}
+		default:
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // classifyAIKindFromCommand extracts the AI CLI kind from an OSC 133;C
 // command line. Returns "" when the command's first token (basename, after
 // stripping env-assign prefixes and a small wrapper list) isn't in
@@ -177,6 +240,49 @@ func explicitCodexResumeSID(commandLine string) (string, bool) {
 		return "", true
 	}
 	return sid.String(), true
+}
+
+func explicitAgyResumeSID(commandLine string) (string, bool) {
+	tokens := strings.Fields(commandLine)
+	for len(tokens) > 0 && (envAssignFromCommand(tokens[0]) || isAIWrapper(tokens[0])) {
+		tokens = tokens[1:]
+	}
+	if len(tokens) < 2 || filepath.Base(tokens[0]) != "agy" {
+		return "", false
+	}
+	for i := 1; i < len(tokens); i++ {
+		t := tokens[i]
+		var val string
+		isResume := false
+		if t == "--resume" || t == "-r" || t == "--conversation" {
+			isResume = true
+			if i+1 < len(tokens) && !strings.HasPrefix(tokens[i+1], "-") {
+				val = tokens[i+1]
+			}
+		} else if strings.HasPrefix(t, "--resume=") {
+			isResume = true
+			val = strings.TrimPrefix(t, "--resume=")
+		} else if strings.HasPrefix(t, "-r=") {
+			isResume = true
+			val = strings.TrimPrefix(t, "-r=")
+		} else if strings.HasPrefix(t, "--conversation=") {
+			isResume = true
+			val = strings.TrimPrefix(t, "--conversation=")
+		} else if t == "--continue" || t == "-c" {
+			return "", true
+		}
+		if isResume {
+			if val == "" {
+				return "", true
+			}
+			sid, err := uuid.Parse(val)
+			if err != nil || sid.String() != strings.ToLower(val) {
+				return "", true
+			}
+			return sid.String(), true
+		}
+	}
+	return "", false
 }
 
 var aiWrappers = map[string]struct{}{

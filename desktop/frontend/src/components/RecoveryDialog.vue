@@ -47,7 +47,7 @@ const restoreLabel = computed(() =>
 function paneBadge(p: RecoveryTabSnapshot["panes"][number]): string {
   if (p.session_type !== "ai" && p.last_command_line) {
     const tok = p.last_command_line.split(/\s+/)[0];
-    if (tok && !["claude", "codex", "aider"].includes(tok)) {
+    if (tok && !["claude", "codex", "aider", "agy"].includes(tok)) {
       return t("recovery.dialog.badgeUnclassified");
     }
   }

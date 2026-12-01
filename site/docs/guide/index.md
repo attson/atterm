@@ -22,7 +22,7 @@ description: AT Term 产品手册总览，按本地终端、SSH、AI 任务、�
 - [SSH 与文件](/guide/ssh-files)：主机管理、Termius / SSH config 导入、文件浏览和传输。
 - [效率工具与快捷键](/guide/productivity)：输入历史、快捷模板、Snippet 和默认快捷键。
 - [远程接管与会话侧栏](/guide/remote-takeover)：会话状态、置顶搜索、通知、恢复、桌面挂件与 Web / 移动端。
-- [AI Agent 与 Feishu](/guide/ai-agents)：Claude Code、Codex、Aider、Gemini CLI 的识别与恢复边界，以及飞书远程交互。
+- [AI Agent 与 Feishu](/guide/ai-agents)：Claude Code、Codex、Antigravity CLI (agy)、Aider 的识别与恢复边界，以及飞书远程交互。
 - [设置](/guide/settings)：按平台查找外观、任务、连接、设备、插件、更新与诊断选项。
 
 ## 远程与安全

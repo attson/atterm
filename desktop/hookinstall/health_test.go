@@ -51,6 +51,9 @@ func TestCheck_Healthy(t *testing.T) {
 	if !s.CodexSettingsOK || !s.CodexTrustOK {
 		t.Errorf("Codex health = settings:%t trust:%t; LastError=%q", s.CodexSettingsOK, s.CodexTrustOK, s.LastError)
 	}
+	if !s.AgySettingsOK {
+		t.Errorf("AgySettingsOK = false; LastError=%q", s.LastError)
+	}
 	if !s.Healthy() {
 		t.Errorf("Healthy() = false; state=%+v", s)
 	}
@@ -69,7 +72,7 @@ func TestCheck_DisabledShortCircuits(t *testing.T) {
 		t.Errorf("Enabled = true; want false")
 	}
 	// Disabled state still reports correct paths so UI can show them.
-	if s.BinaryPath == "" || s.SettingsPath == "" || s.CodexSettingsPath == "" || s.CodexTrustPath == "" {
+	if s.BinaryPath == "" || s.SettingsPath == "" || s.CodexSettingsPath == "" || s.CodexTrustPath == "" || s.AgySettingsPath == "" {
 		t.Errorf("paths empty: %+v", s)
 	}
 }

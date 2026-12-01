@@ -14,7 +14,7 @@ AT Term is a cross-platform terminal with remote takeover. Shell, Codex, Claude,
 2. After desktop connects to Relay, a remote client can attach. PTY bytes are uploaded lazily only while somebody watches.
 3. E2EE keeps the account key on clients and seals terminal content before it reaches Relay.
 4. System notifications, Web Push, and Feishu cards can route important events back to the correct session.
-5. Claude Code, Codex, Aider, and Gemini CLI are recognized, with agent-specific recovery and hook support described in [AI agents](/en/guide/ai-agents).
+5. Claude Code, Codex, Antigravity CLI (agy), and Aider are recognized, with agent-specific recovery and hook support described in [AI agents](/en/guide/ai-agents).
 
 ## Desktop only
 

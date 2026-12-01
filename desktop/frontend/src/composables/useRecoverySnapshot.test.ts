@@ -311,6 +311,15 @@ describe("useRecoverySnapshot", () => {
       kind: "codex",
       session_id: "codex-new",
     });
+
+    handler({ session_id: "s1", kind: "agy", ai_session_id: "agy-conv-id" });
+    vi.advanceTimersByTime(600);
+    await Promise.resolve();
+    calls = vi.mocked(api.saveRecoverySnapshot).mock.calls;
+    expect(calls[calls.length - 1][0].tabs[0].panes[0].ai).toMatchObject({
+      kind: "agy",
+      session_id: "agy-conv-id",
+    });
     scope.stop();
   });
 

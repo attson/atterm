@@ -8,6 +8,7 @@ import {
   hostNameWithIndex,
   coResidentIndex,
   taskStateLabel,
+  sessionKindTone,
 } from './sessionLabel'
 
 describe('sessionLabel.fullCommand', () => {
@@ -228,5 +229,16 @@ describe('sessionLabel.hostNameWithIndex', () => {
   })
   it('appends suffix even when falling back to host_id', () => {
     expect(hostNameWithIndex('h-1', [], 'unknown', 1)).toBe('h-1 #1')
+  })
+})
+
+describe('sessionLabel.sessionKindTone', () => {
+  it('returns tone for ai commands including agy', () => {
+    expect(sessionKindTone({ session_id: 'x', type: 'ai', current_command: 'agy' })).toBe('agy')
+    expect(sessionKindTone({ session_id: 'x', type: 'ai', current_command: '/usr/local/bin/agy --model flash' })).toBe('agy')
+    expect(sessionKindTone({ session_id: 'x', type: 'ai', current_command: 'claude' })).toBe('claude')
+    expect(sessionKindTone({ session_id: 'x', type: 'ai', current_command: 'codex' })).toBe('codex')
+    expect(sessionKindTone({ session_id: 'x', type: 'ai', current_command: 'other-ai' })).toBe('neutral')
+    expect(sessionKindTone({ session_id: 'x', type: 'shell', current_command: 'agy' })).toBe('neutral')
   })
 })

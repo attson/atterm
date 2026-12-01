@@ -20,7 +20,9 @@ func TestComputeResumeArgs_ClaudeCodex(t *testing.T) {
 	}{
 		{"claude", "abc", []string{"claude", "--resume", "abc"}},
 		{"codex", "xyz", []string{"codex", "resume", "xyz"}},
+		{"agy", "7b0e1e6f-4d92-4161-9c8e-0b1a64f51234", []string{"agy", "--resume", "7b0e1e6f-4d92-4161-9c8e-0b1a64f51234"}},
 		{"claude", "", nil}, // no id → no resume
+		{"agy", "", nil},
 		{"unknown", "abc", nil},
 	}
 	for _, c := range cases {
@@ -138,6 +140,50 @@ func TestComputeResumeArgs_ClaudePreservesFlags(t *testing.T) {
 	}
 }
 
+func TestComputeResumeArgs_AgyPreservesFlags(t *testing.T) {
+	cases := []struct {
+		name, cmd string
+		want      []string
+	}{
+		{
+			"model and effort preserved",
+			"agy --model gemini-3.8-flash-high --effort high",
+			[]string{"agy", "--resume", "sid1", "--model", "gemini-3.8-flash-high", "--effort", "high"},
+		},
+		{
+			"boolean flags preserved",
+			"agy --dangerously-skip-permissions --sandbox",
+			[]string{"agy", "--resume", "sid1", "--dangerously-skip-permissions", "--sandbox"},
+		},
+		{
+			"old resume and print stripped",
+			"agy --resume old-sid --model flash -p",
+			[]string{"agy", "--resume", "sid1", "--model", "flash"},
+		},
+		{
+			"prompt flag stripped",
+			"agy --model flash --prompt 'run'",
+			[]string{"agy", "--resume", "sid1", "--model", "flash"},
+		},
+		{
+			"valueless flag at end dropped",
+			"agy --model",
+			[]string{"agy", "--resume", "sid1"},
+		},
+	}
+	for _, c := range cases {
+		got := computeResumeArgs("agy", "sid1", c.cmd)
+		if len(got) != len(c.want) {
+			t.Fatalf("%s: computeResumeArgs(agy, sid1, %q) = %v want %v", c.name, c.cmd, got, c.want)
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Fatalf("%s: token %d = %q want %q", c.name, i, got[i], c.want[i])
+			}
+		}
+	}
+}
+
 // Flag preservation is claude-only: codex keeps its bare resume invocation
 // regardless of the original command line.
 func TestComputeResumeArgs_CodexIgnoresFlags(t *testing.T) {
@@ -157,6 +203,10 @@ func TestClassifyAIKindFromCommand(t *testing.T) {
 	cases := map[string]string{
 		"claude --permission-mode bypassPermissions": "claude",
 		"codex":                     "codex",
+		"agy":                       "agy",
+		"agy --model flash":         "agy",
+		"sudo agy":                  "agy",
+		"FOO=1 /usr/bin/agy":        "agy",
 		"sudo claude":               "claude",
 		"FOO=bar claude --resume x": "claude",
 		"/usr/local/bin/claude":     "claude",
@@ -190,6 +240,41 @@ func TestExplicitCodexResumeSID(t *testing.T) {
 	for _, command := range []string{"codex", "claude --resume " + sid} {
 		if got, ok := explicitCodexResumeSID(command); ok || got != "" {
 			t.Errorf("explicitCodexResumeSID(%q) = %q, %v; want no explicit sid", command, got, ok)
+		}
+	}
+}
+
+func TestExplicitAgyResumeSID(t *testing.T) {
+	const sid = "b51526f6-431d-4616-a995-828fea5bd199"
+	for _, command := range []string{
+		"agy --resume " + sid,
+		"agy -r " + sid,
+		"agy --conversation " + sid,
+		"agy --resume=" + sid,
+		"agy -r=" + sid,
+		"agy --conversation=" + sid,
+		"env FOO=1 agy --resume " + sid,
+		"/usr/local/bin/agy -r " + sid,
+	} {
+		if got, ok := explicitAgyResumeSID(command); !ok || got != sid {
+			t.Errorf("explicitAgyResumeSID(%q) = %q, %v; want %q, true", command, got, ok, sid)
+		}
+	}
+	for _, command := range []string{
+		"agy --resume",
+		"agy -r",
+		"agy --conversation",
+		"agy --resume=not-a-uuid",
+		"agy -c",
+		"agy --continue",
+	} {
+		if got, ok := explicitAgyResumeSID(command); !ok || got != "" {
+			t.Errorf("explicitAgyResumeSID(%q) = %q, %v; want unresolved resume", command, got, ok)
+		}
+	}
+	for _, command := range []string{"agy", "agy --model flash", "claude --resume " + sid} {
+		if got, ok := explicitAgyResumeSID(command); ok || got != "" {
+			t.Errorf("explicitAgyResumeSID(%q) = %q, %v; want no explicit sid", command, got, ok)
 		}
 	}
 }

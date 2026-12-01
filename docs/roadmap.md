@@ -157,7 +157,7 @@
 
 ### 11. AI 与工作流命令识别
 
-- [x] 识别 AI CLI 命令：`codex`、`claude`、`gemini`、`aider`
+- [x] 识别 AI CLI 命令：`codex`、`claude`、`agy`、`aider`
 - [x] 识别测试命令：`go test`、`npm test`、`pnpm test`、`yarn test`、`cargo test`
 - [x] 识别构建和部署命令：`docker build`、`docker compose`、`kubectl`、`terraform`
 - [x] 增加 session 类型标签：`ai`、`test`、`build`、`deploy`、`shell`

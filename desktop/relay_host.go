@@ -723,19 +723,35 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 	var resolveMu sync.Mutex
 	var resolveGeneration uint64
 	var currentResolveCancel context.CancelFunc
+	var currentResolveCtx context.Context
+	var currentSniffCancel context.CancelFunc
+	var currentAgyTitleCancel context.CancelFunc
+	var currentAgyBindingRelease func()
 	var currentResolveKind string
+	var currentResolveCwd string
+	var currentResolveSess *session.Session
 	var currentAISessionID string
 	var restoredStartKind string
 
-	startResolveGeneration := func(sess *session.Session, kind, resolveCwd, initialSID string, awaitRestoredStart, blockCodexHeuristic bool) {
+	startResolveGeneration := func(sess *session.Session, kind, resolveCwd, initialSID string, awaitRestoredStart, blockHeuristic bool) {
 		resolveMu.Lock()
 		if currentResolveCancel != nil {
 			currentResolveCancel()
 		}
+		if currentAgyBindingRelease != nil {
+			currentAgyBindingRelease()
+			currentAgyBindingRelease = nil
+		}
 		resolveGeneration++
 		generation := resolveGeneration
 		generationCtx, generationCancel := context.WithCancel(resolveCtx)
+		sniffCtx, sniffCancel := context.WithCancel(generationCtx)
 		currentResolveCancel = generationCancel
+		currentResolveCtx = generationCtx
+		currentSniffCancel = sniffCancel
+		currentAgyTitleCancel = nil
+		currentResolveCwd = resolveCwd
+		currentResolveSess = sess
 		initialBindingRejected := false
 		if kind == "codex" && initialSID != "" {
 			release, ok := tryRegisterCodexBinding(resolveCwd, initialSID)
@@ -749,6 +765,21 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 					release()
 				}()
 			}
+		} else if kind == "agy" && initialSID != "" {
+			release, ok := tryRegisterAgyBinding(resolveCwd, initialSID)
+			if !ok {
+				logWarn("ai-sid", "reject duplicate agy binding sid=%s cwd=%q", initialSID, resolveCwd)
+				initialSID = ""
+				initialBindingRejected = true
+			} else {
+				var releaseOnce sync.Once
+				safeRelease := func() { releaseOnce.Do(release) }
+				currentAgyBindingRelease = safeRelease
+				go func() {
+					<-generationCtx.Done()
+					safeRelease()
+				}()
+			}
 		}
 		currentResolveKind = kind
 		currentAISessionID = initialSID
@@ -756,6 +787,12 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 			restoredStartKind = kind
 		} else {
 			restoredStartKind = ""
+		}
+		var agyTitleCtx context.Context
+		if kind == "agy" && initialSID != "" {
+			var titleCancel context.CancelFunc
+			agyTitleCtx, titleCancel = context.WithCancel(generationCtx)
+			currentAgyTitleCancel = titleCancel
 		}
 		resolveMu.Unlock()
 		var codexStreamOnce sync.Once
@@ -788,18 +825,14 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 			if h.startSniffFn == nil {
 				return
 			}
-			// A restored Codex SID came from the previous pane generation and is
-			// already the authoritative resume credential. Recent Codex versions
-			// let a global app-server daemon write rollout files, so the cwd/mtime
-			// fallback cannot prove that an advanced same-cwd rollout belongs to
-			// this PTY. Running it here could replace the known SID with a VS Code
-			// or another terminal's conversation. Keep tracking the known rollout's
-			// title below, but never guess a replacement SID for this generation.
-			if kind == "codex" && (initialSID != "" || initialBindingRejected || blockCodexHeuristic) {
+			// A restored Codex/agy SID came from the previous pane generation
+			// (or an explicit resume invocation) and is already authoritative.
+			// Never fall back to cwd/mtime heuristics for that generation.
+			if (kind == "codex" || kind == "agy") && (initialSID != "" || initialBindingRejected || blockHeuristic) {
 				return
 			}
 			logDebug("ai-sid", "classified session=%s kind=%s generation=%d — start resolve", id, kind, generation)
-			h.startSniffFn(generationCtx, sess, resolveCwd, kind, pty.Pid(), func(aiSid string) {
+			h.startSniffFn(sniffCtx, sess, resolveCwd, kind, pty.Pid(), func(aiSid string) {
 				resolveMu.Lock()
 				if generation == resolveGeneration {
 					// Keep validation + publication in one critical section. Otherwise
@@ -816,6 +849,9 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 			startCodexStream(initialSID, false)
 			go startCodexKnownTitleResolve(generationCtx, sess, resolveCwd, initialSID)
 		}
+		if agyTitleCtx != nil {
+			go startAgyKnownTitleResolve(agyTitleCtx, sess, initialSID)
+		}
 	}
 
 	var cleanupOnce sync.Once
@@ -825,8 +861,14 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 			if currentResolveCancel != nil {
 				currentResolveCancel()
 			}
+			if currentAgyBindingRelease != nil {
+				currentAgyBindingRelease()
+				currentAgyBindingRelease = nil
+			}
 			resolveGeneration++
 			currentResolveKind = ""
+			currentResolveCwd = ""
+			currentResolveSess = nil
 			currentAISessionID = ""
 			resolveMu.Unlock()
 			resolveCancel()
@@ -860,19 +902,78 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 	}
 	active.applyHookAIIdentity = func(kind, aiSessionID string) {
 		resolveMu.Lock()
-		defer resolveMu.Unlock()
 		if kind == "" || aiSessionID == "" {
+			resolveMu.Unlock()
 			logWarn("ai-sid", "ignore hook identity session=%s reason=empty-identity", id)
 			return
 		}
+		if kind == "agy" {
+			if currentResolveKind != "agy" {
+				resolveMu.Unlock()
+				logDebug("ai-sid", "ignore hook identity session=%s kind=%s reason=kind-mismatch current_kind=%s", id, kind, currentResolveKind)
+				return
+			}
+			if currentAISessionID == aiSessionID {
+				resolveMu.Unlock()
+				logDebug("ai-sid", "confirmed hook identity session=%s kind=%s", id, kind)
+				return
+			}
+			// agy runs directly inside this PTY so ATTERM_SESSION_ID uniquely
+			// identifies the pane. Adopt the authoritative conversationId from
+			// the hook (also handling /new or /resume switches inside agy).
+			if currentSniffCancel != nil {
+				currentSniffCancel()
+				currentSniffCancel = nil
+			}
+			if currentAgyTitleCancel != nil {
+				currentAgyTitleCancel()
+				currentAgyTitleCancel = nil
+			}
+			if currentAgyBindingRelease != nil {
+				currentAgyBindingRelease()
+				currentAgyBindingRelease = nil
+			}
+			if currentResolveCwd != "" {
+				if release, ok := tryRegisterAgyBinding(currentResolveCwd, aiSessionID); ok {
+					var releaseOnce sync.Once
+					safeRelease := func() { releaseOnce.Do(release) }
+					currentAgyBindingRelease = safeRelease
+					genCtx := currentResolveCtx
+					if genCtx != nil {
+						go func() {
+							<-genCtx.Done()
+							safeRelease()
+						}()
+					}
+				}
+			}
+			currentAISessionID = aiSessionID
+			h.onAISidCaptured(id, "agy", aiSessionID)
+			var titleCtx context.Context
+			sessCopy := currentResolveSess
+			if currentResolveCtx != nil && sessCopy != nil {
+				var titleCancel context.CancelFunc
+				titleCtx, titleCancel = context.WithCancel(currentResolveCtx)
+				currentAgyTitleCancel = titleCancel
+			}
+			resolveMu.Unlock()
+			logInfo("recovery", "agy hook conversation → session=%s sid=%s", id, aiSessionID)
+			if titleCtx != nil {
+				go startAgyKnownTitleResolve(titleCtx, sessCopy, aiSessionID)
+			}
+			return
+		}
 		if currentResolveKind != kind {
+			resolveMu.Unlock()
 			logDebug("ai-sid", "ignore hook identity session=%s kind=%s reason=kind-mismatch current_kind=%s", id, kind, currentResolveKind)
 			return
 		}
 		if currentAISessionID != aiSessionID {
+			resolveMu.Unlock()
 			logDebug("ai-sid", "ignore hook identity session=%s kind=%s reason=conversation-mismatch", id, kind)
 			return
 		}
+		resolveMu.Unlock()
 		logDebug("ai-sid", "confirmed hook identity session=%s kind=%s source=session-start", id, kind)
 	}
 	active.feishuUserActivated.Store(!req.Recovered)
@@ -905,10 +1006,10 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 			resolveMu.Unlock()
 			if !confirmedRestoredStart {
 				initialSID := ""
-				blockCodexHeuristic := false
+				blockHeuristic := false
 				if kind == "codex" {
 					if sid, resumeCommand := explicitCodexResumeSID(commandLine); resumeCommand {
-						blockCodexHeuristic = true
+						blockHeuristic = true
 						if home, err := os.UserHomeDir(); err == nil {
 							if sid != "" {
 								if _, valid := codexRolloutPathBySid(home, cwd, sid); valid {
@@ -917,8 +1018,15 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 							}
 						}
 					}
+				} else if kind == "agy" {
+					if sid, resumeCommand := explicitAgyResumeSID(commandLine); resumeCommand {
+						blockHeuristic = true
+						if sid != "" {
+							initialSID = sid
+						}
+					}
 				}
-				startResolveGeneration(sess, kind, cwd, initialSID, false, blockCodexHeuristic)
+				startResolveGeneration(sess, kind, cwd, initialSID, false, blockHeuristic)
 			}
 			// autoAttach="all" may have created this card while the PTY was
 			// still a shell. Switch its body source before the first AI hook

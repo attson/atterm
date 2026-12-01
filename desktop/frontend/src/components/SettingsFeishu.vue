@@ -404,6 +404,8 @@ const hookState = ref<HookInstallState>({
   codex_settings_ok: false,
   codex_trust_path: '',
   codex_trust_ok: false,
+  agy_settings_path: '',
+  agy_settings_ok: false,
   last_error: '',
   last_check: '',
 })
@@ -444,13 +446,15 @@ const hookHealthy = computed(() =>
   hookState.value.binary_ok &&
   hookState.value.settings_ok &&
   hookState.value.codex_settings_ok &&
-  hookState.value.codex_trust_ok,
+  hookState.value.codex_trust_ok &&
+  hookState.value.agy_settings_ok,
 )
 
 const hookNeedsRepair = computed(() =>
   !hookState.value.binary_ok ||
   !hookState.value.settings_ok ||
-  !hookState.value.codex_settings_ok,
+  !hookState.value.codex_settings_ok ||
+  !hookState.value.agy_settings_ok,
 )
 
 const hookLabel = computed(() => {

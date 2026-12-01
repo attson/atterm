@@ -45,7 +45,7 @@ hero:
 
 <div class="capability-rows">
   <section><h3>会话状态与远程接管</h3><p>OSC 133 推导 running、waiting、done、failed；远程默认 viewer，明确 take over 后才写入。无人观看时不上传 PTY 字节。</p></section>
-  <section><h3>AI Agent 有边界的集成</h3><p>Claude Code、Codex、Aider、Gemini CLI 都可识别分类；Claude/Codex 支持会话 ID 恢复，Aider 重放启动命令；Notification hook 与飞书 AskUserQuestion 目前只覆盖 Claude Code。</p></section>
+  <section><h3>AI Agent 有边界的集成</h3><p>Claude Code、Codex、Antigravity CLI (agy) 和 Aider 都可识别分类；Claude、Codex 与 agy 支持会话 ID 恢复，Aider 重放启动命令；Notification hook 与飞书 AskUserQuestion 目前只覆盖 Claude Code。</p></section>
   <section><h3>端到端加密与权限</h3><p>启用 E2EE 后，终端输出、标题、cwd 和任务摘要对 Relay 保持密文。owner 以 view/control/full 控制远程输入和文件访问。</p></section>
   <section><h3>文件、通知与恢复</h3><p>在 full 权限下浏览远端文件，任务完成或等待输入时接收系统、Web Push 或飞书通知；桌面重启后按 session ID 恢复正确的会话。</p></section>
 </div>

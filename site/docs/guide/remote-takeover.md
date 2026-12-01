@@ -22,7 +22,7 @@ description: 使用 AT Term 从浏览器、iPhone 或另一台电脑安全接管
 
 - OSC 133 推导 running / waiting-input / completed / failed / disconnected 状态,三端同步。
 - 命令完成可触发系统通知、Web Push 和飞书卡片；通知按 session id 路由回对应会话。
-- AI 任务控制台:自动给 `codex` / `claude` / `gemini` / `aider` / `go test` / `docker build` / `kubectl` 等命令打 type chip;失败卡片附 error 行;可配快捷模板(`yes / ok / continue / commit / push / release / 1 / 2 / 3` 默认,hotkey 可绑)。
+- AI 任务控制台:自动给 `codex` / `claude` / `agy` / `aider` / `go test` / `docker build` / `kubectl` 等命令打 type chip;失败卡片附 error 行;可配快捷模板(`yes / ok / continue / commit / push / release / 1 / 2 / 3` 默认,hotkey 可绑)。
 
 ## 桌面挂件
 

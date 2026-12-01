@@ -19,6 +19,8 @@ const HOOK_OK: api.HookInstallState = {
   codex_settings_ok: true,
   codex_trust_path: '/c',
   codex_trust_ok: true,
+  agy_settings_path: '/a',
+  agy_settings_ok: true,
   last_error: '',
   last_check: '',
 }
@@ -60,6 +62,29 @@ describe('SettingsFeishu configured view', () => {
     expect(w.get('.hook-install__label').text()).toBe('settings.feishu.hook_install.needs_attention')
     expect(w.get('.hook-install__error').text()).toContain('Codex hook trust is pending')
     expect(w.find('[data-test="hook-install-retry"]').exists()).toBe(false)
+  })
+
+  it('offers install retry when agy hooks are missing', async () => {
+    vi.mocked(api.getHookInstallState).mockResolvedValue({
+      ...HOOK_OK,
+      agy_settings_ok: false,
+      last_error: 'agy hooks.json missing',
+    } as never)
+    vi.spyOn(api, 'getFeishuStatus').mockResolvedValue({
+      enabled: false,
+      mode: 'local',
+      bound: false,
+      open_id: '',
+      disabled: true,
+      configured: false,
+    } as never)
+
+    const w = mount(SettingsFeishu)
+    await flushPromises()
+
+    expect(w.get('.hook-install__label').text()).toBe('settings.feishu.hook_install.needs_attention')
+    expect(w.get('.hook-install__error').text()).toContain('agy hooks.json missing')
+    expect(w.find('[data-test="hook-install-retry"]').exists()).toBe(true)
   })
 
   it('local mode: shows configured state, long-conn hint, no callback URL, pair enabled', async () => {

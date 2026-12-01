@@ -234,7 +234,7 @@ export interface ProjectWidgetStateOptions {
   localHostId?: string;
   /** The user's home directory, so cwds render as `~/…` like the sidebar. */
   home?: string;
-  /** Restrict the list to AI-classified sessions (claude / codex / aider). */
+  /** Restrict the list to AI-classified sessions (claude / codex / agy / aider). */
   aiOnly?: boolean;
   /** Injected for deterministic tests. Defaults to Date.now(). */
   nowMs?: number;

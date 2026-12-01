@@ -56,13 +56,13 @@ export function sessionKindLabel(s: SessionLike): string {
   return s.type === 'ai' ? commandLabel(s) : ''
 }
 
-export type SessionLabelTone = 'neutral' | 'ssh' | 'codex' | 'claude'
+export type SessionLabelTone = 'neutral' | 'ssh' | 'codex' | 'claude' | 'agy'
 
 export function sessionKindTone(s: SessionLike): SessionLabelTone {
   if ((s.ssh_host_alias ?? '').trim()) return 'ssh'
   if (s.type !== 'ai') return 'neutral'
   const label = commandLabel(s).toLowerCase()
-  return label === 'codex' || label === 'claude' ? label : 'neutral'
+  return label === 'codex' || label === 'claude' || label === 'agy' ? label : 'neutral'
 }
 
 export function sshEndpoint(s: Pick<SessionLike, 'host' | 'user'>): string {

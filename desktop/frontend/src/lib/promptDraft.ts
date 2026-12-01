@@ -166,5 +166,5 @@ export function isCodexOrClaudeCommand(command: string): boolean {
     break
   }
   const executable = (tokens[0] ?? '').split(/[\\/]/).pop()
-  return executable === 'codex' || executable === 'claude'
+  return executable === 'codex' || executable === 'claude' || executable === 'agy'
 }

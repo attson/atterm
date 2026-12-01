@@ -38,7 +38,7 @@ func ClassifyCommand(cmd string) string {
 	}
 
 	switch first {
-	case "codex", "claude", "gemini", "aider":
+	case "codex", "claude", "aider", "agy":
 		return SessionTypeAI
 	case "kubectl", "terraform":
 		return SessionTypeDeploy

@@ -10,6 +10,7 @@ export const DEFAULT_SESSION_LABEL_COLORS: Readonly<SessionLabelColors> = Object
   ssh: "#58A6FF",
   codex: "#3FB950",
   claude: "#D29922",
+  agy: "#4285F4",
 });
 
 interface StoredAppearance {
@@ -39,6 +40,7 @@ function normalize(value: unknown): StoredAppearance {
       ssh: normalizedColor(candidateColors.ssh, DEFAULT_SESSION_LABEL_COLORS.ssh),
       codex: normalizedColor(candidateColors.codex, DEFAULT_SESSION_LABEL_COLORS.codex),
       claude: normalizedColor(candidateColors.claude, DEFAULT_SESSION_LABEL_COLORS.claude),
+      agy: normalizedColor(candidateColors.agy, DEFAULT_SESSION_LABEL_COLORS.agy),
     },
   };
 }

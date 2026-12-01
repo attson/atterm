@@ -54,17 +54,17 @@ export async function dispatchPastedFile(opts: DispatchOptions): Promise<Dispatc
   const file = anyFileItem.getAsFile();
   if (!file) return "skipped";
 
-  if (file.size > maxBytes) {
-    logWarn("paste", "pasted file too large", { name: file.name, bytes: file.size });
-    return "skipped";
-  }
-
   if (opts.isLocalSession) {
     const paths = await opts.getLocalPaths();
     if (paths.length > 0) {
       opts.paste(paths.map(posixShellQuote).join(" "));
       return "path-injected";
     }
+  }
+
+  if (file.size > maxBytes) {
+    logWarn("paste", "pasted file too large", { name: file.name, bytes: file.size });
+    return "skipped";
   }
 
   if (imageItem && anyFileItem === imageItem) {

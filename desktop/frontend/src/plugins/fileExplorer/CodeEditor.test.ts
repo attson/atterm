@@ -1,10 +1,11 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
+import { effectScope } from "vue";
 import CodeEditor from "./CodeEditor.vue";
 import { __setPlatformForTests } from "../../platform";
 import { createFakePlatform } from "../../platform/__tests__/_fakePlatform";
 import { createLocalFSBridge, type FileSystemBridge } from "./fsBridge";
-import codeEditorSource from "./CodeEditor.vue?raw";
+import { useTerminalShortcuts } from "../../composables/useTerminalShortcuts";
 
 let platform: ReturnType<typeof createFakePlatform>;
 let fs: FileSystemBridge;
@@ -38,10 +39,36 @@ function stubCM() {
 }
 
 describe("CodeEditor", () => {
-  it("wires CodeMirror search so Mod-F opens editor-local search", () => {
-    expect(codeEditorSource).toContain("@codemirror/search");
-    expect(codeEditorSource).toContain("search(");
-    expect(codeEditorSource).toContain("searchKeymap");
+  it("Ctrl-F searches the mounted file without opening terminal search", async () => {
+    stubCM();
+    const terminalSearch = vi.fn();
+    const scope = effectScope();
+    scope.run(() => useTerminalShortcuts({
+      onSplitVertical: vi.fn(), onSplitHorizontal: vi.fn(), onClosePane: vi.fn(),
+      onFocusPane: vi.fn(), onNewTab: vi.fn(), onSwitchTab: vi.fn(),
+      onTerminalSearch: terminalSearch,
+    }, { mod: "Control" }));
+    const w = mount(CodeEditor, {
+      attachTo: document.body,
+      props: { fs, path: "/x", showLineNumbers: false, theme: "dimmed" },
+    });
+    try {
+      await flushPromises();
+      const event = new KeyboardEvent("keydown", {
+        key: "f", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true,
+      });
+      w.get(".cm-content").element.dispatchEvent(event);
+      await flushPromises();
+      expect(event.defaultPrevented).toBe(true);
+      expect(terminalSearch).not.toHaveBeenCalled();
+      const search = w.get('.cm-search input[name="search"]');
+      await search.setValue("hi");
+      await search.trigger("keydown", { key: "Enter", code: "Enter", keyCode: 13 });
+      expect((w.vm as unknown as { testSelection: () => unknown }).testSelection()).toEqual({ from: 0, to: 2 });
+    } finally {
+      w.unmount();
+      scope.stop();
+    }
   });
 
   it("shows placeholder for too-large file (size > 2 MB)", async () => {

@@ -1,0 +1,51 @@
+name: quality nightly
+
+on:
+  schedule:
+    # GitHub cron uses UTC: 19:17 = 03:17 Asia/Shanghai the next day.
+    - cron: '17 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: '1.23.12'
+
+jobs:
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: peer and rendezvous race tests
+        run: go test -race -count=1 -timeout 300s ./internal/peer... ./internal/configsync ./internal/rendezvous ./internal/rendezvousclient
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: fuzz all internal targets
+        run: bash scripts/fuzz-internal.sh
+        env:
+          FUZZ_TIME: 30s
+          FUZZ_PARALLEL: '2'
+      - name: preserve reproducing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash-corpus
+          path: internal/**/testdata/fuzz/**
+          if-no-files-found: ignore
+          retention-days: 14

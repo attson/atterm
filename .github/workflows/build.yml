@@ -28,7 +28,7 @@ env:
 
 jobs:
   web-vue-tests:
-    # Vue 3 / TypeScript / Vitest suite for the new web/ project.
+    # Web and shared desktop/mobile frontend regression gates.
     # Also rebuilds the embedded FS and fails on any uncommitted diff
     # under internal/relay/web-dist/ (spec Sec-7: build determinism).
     name: web vue tests
@@ -72,6 +72,12 @@ jobs:
         run: npm run build
       - name: vitest
         working-directory: web
+        run: npm test
+      - name: shared desktop frontend tests
+        working-directory: desktop/frontend
+        run: npm test -- --maxWorkers=2 --minWorkers=1
+      - name: mobile wrapper tests
+        working-directory: mobile
         run: npm test
       - name: contract tests
         working-directory: web
@@ -207,12 +213,11 @@ jobs:
       - name: vet
         run: go vet -tags webkit2_41 ./...
 
-      - name: e2e test (lazy uplink protocol)
-        # The lazy-uplink e2e exercises relay/session behavior that is not
-        # architecture-specific; run it once on amd64 so arm64 packaging is
-        # not blocked by the hosted arm runner's PTY timing differences.
+      - name: full Go test suite
+        # Run once on amd64, including internal packages and desktop PTY/e2e.
+        # Keep platform-specific Windows smoke tests in their native job.
         if: matrix.arch == 'amd64'
-        run: go test -tags webkit2_41 -timeout 240s ./desktop/
+        run: go test -tags webkit2_41 -timeout 300s ./...
 
       - name: prepare release metadata
         if: startsWith(github.ref, 'refs/tags/v')

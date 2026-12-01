@@ -7,7 +7,8 @@
     git log --diff-filter=D -- docs/superpowers/plans/YYYY-MM-DD-topic.md
     git show <sha>:docs/superpowers/plans/YYYY-MM-DD-topic.md
 
-活着的路线图/待办见 [docs/superpowers/plans/2026-08-04-refactor-roadmap.md](./superpowers/plans/2026-08-04-refactor-roadmap.md)。
+当前路线图/待办见 [roadmap.md](./roadmap.md)。旧逐项状态已归档到
+[roadmap-history.md](./roadmap-history.md)；历史重构计划不代表当前完成情况。
 
 设计文档保留在 [docs/superpowers/specs/](./superpowers/specs/)，被代码
 注释直接引用，不要动。

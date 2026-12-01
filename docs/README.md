@@ -36,8 +36,10 @@ docs/
 ├── superpowers/specs/       冻结的设计与取舍记录
 ├── superpowers/plans/       阶段性实施计划和 roadmap
 ├── features/                独立 feature 的配置/运维说明
+├── testing/                 人工验收清单与测试边界
 ├── feishu/                  飞书部署与手工验收资料
 ├── roadmap.md               产品方向和未完成 gate
+├── roadmap-history.md       冻结的旧路线图，不代表当前行为
 └── plans-history.md         已归档计划索引
 ```
 

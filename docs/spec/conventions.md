@@ -128,6 +128,34 @@ if err != nil {
 
 ## 测试
 
+### CI 门禁
+
+`.github/workflows/build.yml` 在 PR / release 上运行：
+
+- Linux amd64：`go test -tags webkit2_41 -timeout 300s ./...`，包含 internal 与 desktop PTY/e2e；两种 Linux 架构保持 vet / 构建，Windows 保持原生 PTY smoke。
+- `desktop/frontend`：`npm test -- --maxWorkers=2 --minWorkers=1`。
+- `web`：`npm run build`（含 typecheck）、`npm test`、`npm run test:contract` 及同源嵌入资源 drift gate。
+- `mobile`：`npm test`（Node wrapper 脚本，不需要 native 编译）。
+
+Go 精确使用 `1.23.12`、Node 使用 `20`；Go 工具前先构建 frontend/dist 与 atterm-hook embed。
+完整 Go 测试含日志 AST 扫描，该扫描排除 `.worktrees/` / `worktrees/`，避免把其它 checkout 当成本分支源码。
+
+`.github/workflows/quality-nightly.yml` 提供独立的每日与手动慢速检查：
+
+```bash
+go test -race -count=1 -timeout 300s ./internal/peer... ./internal/configsync ./internal/rendezvous ./internal/rendezvousclient
+bash scripts/fuzz-internal.sh
+```
+
+每日 cron 是 UTC `19:17`（北京时间次日 `03:17`），合入默认分支后生效，GitHub 可能延迟调度。
+Race 与 fuzz 两个 job 独立；fuzz 自动发现 internal 的 `Fuzz*` target，各运行 30 秒、2 worker，失败上传可复现 corpus。
+可用 `FUZZ_TIME` / `FUZZ_PARALLEL` / `FUZZ_TIMEOUT` 调整本机预算；失败输入加入对应包的 `testdata/fuzz/` 后成为普通 Go 测试的 seed 回归。
+定时 job 不替代 PR 测试，也不会创建本机常驻任务。
+
+恢复集成矩阵位于 `desktop/relay_host_recovery_matrix_test.go` 与
+`desktop/frontend/src/composables/recoveryLifecycle.test.ts`，覆盖 generation/迟到回调、确切 SID、未知 SID、三态 pane 和 pin flush。
+发布与 iOS 真机的未自动化 gate 见 [人工 smoke 清单](../testing/release-smoke.md)。
+
 ### Go
 
 - 测试文件 `*_test.go` 同包

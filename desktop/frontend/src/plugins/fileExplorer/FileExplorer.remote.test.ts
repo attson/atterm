@@ -70,6 +70,33 @@ describe("FileExplorer filesystem bridge", () => {
     expect(wrapper.text()).toContain("remote-only.txt");
   });
 
+  it("refreshes a remote directory from the toolbar without using the local filesystem", async () => {
+    const sendFSRequest = vi.fn()
+      .mockResolvedValueOnce({ ok: true, entries: [{ name: "before.txt", isDir: false }] })
+      .mockResolvedValueOnce({ ok: true, entries: [{ name: "after.txt", isDir: false }] });
+    const connection = { sendFSRequest, onFSEvent: vi.fn(() => () => {}) } as unknown as SessionConnection;
+    const context: PluginContext = {
+      activePane: ref(null), activeSessionId: computed(() => "remote-session"),
+      activeIsRemote: computed(() => true), activeSessionConnection: computed(() => connection),
+      activeEndpoint: computed(() => null), activeCwd: computed(() => "/remote/project"),
+      terminalThemeId: computed(() => "classic"), send: vi.fn(), showToast: vi.fn(),
+    };
+    const wrapper = mount(FileExplorer, { props: { context } });
+    try {
+      await flushPromises();
+      expect(wrapper.text()).toContain("before.txt");
+      await wrapper.get('[data-test="refresh-tree"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.text()).toContain("after.txt");
+      expect(wrapper.text()).not.toContain("before.txt");
+      expect(sendFSRequest).toHaveBeenCalledTimes(2);
+      expect(sendFSRequest).toHaveBeenLastCalledWith({ op: "list_dir", path: "/remote/project" });
+      expect(platform.pluginHost!.fs.listDir).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("opens recursive filename search in an overlay while keeping the directory tree visible", async () => {
     (platform.pluginHost!.fs.listDir as ReturnType<typeof vi.fn>).mockImplementation(async (path: string) => {
       if (path === "/local") {

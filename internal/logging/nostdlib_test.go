@@ -36,7 +36,7 @@ func TestNoBareStdlibLogCalls(t *testing.T) {
 		}
 		if info.IsDir() {
 			switch info.Name() {
-			case "node_modules", ".git", "dist", "build", "vendor", ".claude":
+			case "node_modules", ".git", "dist", "build", "vendor", ".claude", ".worktrees", "worktrees":
 				return filepath.SkipDir
 			}
 			return nil

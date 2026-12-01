@@ -655,9 +655,16 @@ func TestRelayHost_AgyExplicitResumeAndHookIdentity(t *testing.T) {
 	h.aiSidCallback = func(_ uuid.UUID, kind, aiSid string) {
 		events <- event{kind: kind, sid: aiSid}
 	}
-	sniffStarted := make(chan string, 4)
-	h.startSniffFn = func(ctx context.Context, _ *session.Session, _ string, kind string, _ int, _ func(string)) {
-		sniffStarted <- kind
+	type resolverProbe struct {
+		ctx     context.Context
+		capture func(string)
+	}
+	sniffStarted := make(chan resolverProbe, 4)
+	h.startSniffFn = func(ctx context.Context, _ *session.Session, _ string, kind string, _ int, capture func(string)) {
+		if kind != "agy" {
+			t.Errorf("resolver kind = %q, want agy", kind)
+		}
+		sniffStarted <- resolverProbe{ctx: ctx, capture: capture}
 		<-ctx.Done()
 	}
 
@@ -680,16 +687,56 @@ func TestRelayHost_AgyExplicitResumeAndHookIdentity(t *testing.T) {
 		t.Fatalf("explicit agy resume event = %+v, want sid=%s", got, explicitSID)
 	}
 	select {
-	case kind := <-sniffStarted:
-		t.Fatalf("explicit agy resume must not start heuristic sniff, got kind=%q", kind)
+	case <-sniffStarted:
+		t.Fatalf("explicit agy resume must not start heuristic sniff")
 	case <-time.After(80 * time.Millisecond):
 	}
+	if got, ok := h.ResolveAgySession(explicitSID); !ok || got != id {
+		t.Fatalf("ResolveAgySession(explicit) = %s, %v, want %s, true", got, ok, id)
+	}
 
-	// 2. Switching conversation inside agy via SessionStart/PreInvocation hook updates the active SID.
-	switchedSID := "2753c6bb-55bb-432e-a68e-8379c833bc82"
-	h.ApplyHookAISessionIdentity(id, "agy", switchedSID)
-	if got := receiveAIEvent(t, events); got != (event{kind: "agy", sid: switchedSID}) {
-		t.Fatalf("hook identity switch event = %+v, want sid=%s", got, switchedSID)
+	// 2. Hook identity is confirm-only for agy: a mismatched conversationId from
+	//    the shared language server must NOT overwrite this pane's bound SID or task state.
+	otherSID := "2753c6bb-55bb-432e-a68e-8379c833bc82"
+	h.ApplyHookAISessionIdentity(id, "agy", otherSID)
+	select {
+	case got := <-events:
+		t.Fatalf("mismatched agy hook identity overwrote pane SID: %+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	h.ApplyAgyHookTaskState(id, otherSID, proto.TaskStateWaitingInput)
+	if got := sess.Info().TaskState; got != proto.TaskStateRunning {
+		t.Fatalf("mismatched agy hook task state = %q, want %q", got, proto.TaskStateRunning)
+	}
+	h.ApplyAgyHookTaskState(id, explicitSID, proto.TaskStateWaitingInput)
+	if got := sess.Info().TaskState; got != proto.TaskStateWaitingInput {
+		t.Fatalf("matching agy hook task state = %q, want %q", got, proto.TaskStateWaitingInput)
+	}
+
+	// 3. New agy generation tracks conversation switches via resolver capture.
+	sess.PushOut(2, []byte("\x1b]133;D;0\x07"))
+	sess.PushOut(3, []byte("\x1b]133;C;agy\x07"))
+	probe := receiveAIEvent(t, sniffStarted)
+	if got := receiveAIEvent(t, events); got != (event{kind: "agy", sid: ""}) {
+		t.Fatalf("new agy generation event = %+v, want clear", got)
+	}
+	probe.capture(otherSID)
+	if got := receiveAIEvent(t, events); got != (event{kind: "agy", sid: otherSID}) {
+		t.Fatalf("captured agy sid event = %+v, want sid=%s", got, otherSID)
+	}
+	if got, ok := h.ResolveAgySession(otherSID); !ok || got != id {
+		t.Fatalf("ResolveAgySession(captured) = %s, %v, want %s, true", got, ok, id)
+	}
+	thirdSID := "3864d7cc-66cc-443f-b79f-948ad944cd93"
+	probe.capture(thirdSID)
+	if got := receiveAIEvent(t, events); got != (event{kind: "agy", sid: thirdSID}) {
+		t.Fatalf("switched agy sid event = %+v, want sid=%s", got, thirdSID)
+	}
+	if got, ok := h.ResolveAgySession(otherSID); ok || got != uuid.Nil {
+		t.Fatalf("stale ResolveAgySession(old) = %s, %v, want nil, false", got, ok)
+	}
+	if got, ok := h.ResolveAgySession(thirdSID); !ok || got != id {
+		t.Fatalf("ResolveAgySession(third) = %s, %v, want %s, true", got, ok, id)
 	}
 }
 

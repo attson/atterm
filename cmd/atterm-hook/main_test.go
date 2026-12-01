@@ -154,16 +154,17 @@ func TestHook_MissingSessionID_Silent(t *testing.T) {
 func TestHook_AgyAlwaysPrintsEmptyJSONObject(t *testing.T) {
 	bin := buildHook(t)
 
-	// Without ATTERM_SESSION_ID (e.g. agy run outside atterm): must still print
-	// valid JSON "{}" on stdout so agy's hook contract is satisfied.
+	// Without endpoint (e.g. agy run outside atterm): must still print valid
+	// JSON "{}" on stdout so agy's hook contract is satisfied.
 	stdout, stderr, exit := runHookArgs(t, bin, []string{"--agent", "agy"}, nil, `{"hookEventName":"Stop"}`)
 	if exit != 0 || strings.TrimSpace(stdout) != "{}" {
-		t.Fatalf("no-session agy hook: exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
+		t.Fatalf("no-endpoint agy hook: exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
 	}
 
-	// With ATTERM_SESSION_ID + endpoint: POSTs with agent_kind="agy" and
-	// forwards ANTIGRAVITY_LS_VERSION, while still printing "{}".
-	requests := make(chan map[string]any, 1)
+	// With endpoint (with or without stale daemon ATTERM_SESSION_ID): POSTs
+	// with agent_kind="agy", never leaks ATTERM_SESSION_ID, forwards
+	// ANTIGRAVITY_LS_VERSION, and always prints "{}".
+	requests := make(chan map[string]any, 2)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req map[string]any
@@ -173,28 +174,35 @@ func TestHook_AgyAlwaysPrintsEmptyJSONObject(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	env := []string{
-		"ATTERM_SESSION_ID=00000000-0000-0000-0000-000000000042",
-		"ATTERM_HOOK_ENDPOINT=" + srv.URL,
-		"ANTIGRAVITY_LS_VERSION=cli-1.5.20",
-	}
-	stdout, stderr, exit = runHookArgs(t, bin, []string{"--agent", "agy"}, env, `{"hookEventName":"SessionStart","conversationId":"b51526f6-431d-4616-a995-828fea5bd199"}`)
-	if exit != 0 || strings.TrimSpace(stdout) != "{}" {
-		t.Fatalf("agy hook: exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
-	}
-	select {
-	case req := <-requests:
-		if req["agent_kind"] != "agy" {
-			t.Fatalf("agent_kind = %v, want agy", req["agent_kind"])
+	for _, env := range [][]string{
+		{
+			"ATTERM_SESSION_ID=00000000-0000-0000-0000-000000000042",
+			"ATTERM_HOOK_ENDPOINT=" + srv.URL,
+			"ANTIGRAVITY_LS_VERSION=cli-1.5.20",
+		},
+		{
+			"ATTERM_HOOK_ENDPOINT=" + srv.URL,
+			"ANTIGRAVITY_LS_VERSION=cli-1.5.20",
+		},
+	} {
+		stdout, stderr, exit = runHookArgs(t, bin, []string{"--agent", "agy"}, env, `{"hookEventName":"SessionStart","conversationId":"b51526f6-431d-4616-a995-828fea5bd199"}`)
+		if exit != 0 || strings.TrimSpace(stdout) != "{}" {
+			t.Fatalf("agy hook: exit=%d stdout=%q stderr=%q", exit, stdout, stderr)
 		}
-		if req["session_id"] != "00000000-0000-0000-0000-000000000042" {
-			t.Fatalf("session_id = %v", req["session_id"])
+		select {
+		case req := <-requests:
+			if req["agent_kind"] != "agy" {
+				t.Fatalf("agent_kind = %v, want agy", req["agent_kind"])
+			}
+			if _, ok := req["session_id"]; ok {
+				t.Fatalf("agy request leaked daemon session_id: %v", req["session_id"])
+			}
+			if req["hook_version"] != "cli-1.5.20" {
+				t.Fatalf("hook_version = %v, want cli-1.5.20", req["hook_version"])
+			}
+		case <-time.After(time.Second):
+			t.Fatal("agy hook did not POST")
 		}
-		if req["hook_version"] != "cli-1.5.20" {
-			t.Fatalf("hook_version = %v, want cli-1.5.20", req["hook_version"])
-		}
-	case <-time.After(time.Second):
-		t.Fatal("agy hook did not POST")
 	}
 }
 

@@ -80,7 +80,11 @@ func main() {
 	}
 
 	var sessionID string
-	if agentKind != "codex" {
+	// Both codex (app-server) and agy (shared language server) run hooks from a
+	// user-global daemon shared across terminals, so inherited ATTERM_SESSION_ID
+	// belongs to whichever PTY started the daemon — not the firing conversation.
+	// Desktop routes both exclusively by their inner conversation/session UUID.
+	if agentKind != "codex" && agentKind != "agy" {
 		sessionID = os.Getenv("ATTERM_SESSION_ID")
 		if sessionID == "" {
 			exitClean()

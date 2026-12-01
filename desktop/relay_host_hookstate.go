@@ -43,3 +43,25 @@ func (h *relayHost) ApplyCodexHookTaskState(sid uuid.UUID, aiSessionID, state st
 		return active.matchesCodexConversation(aiSessionID)
 	})
 }
+
+// ApplyAgyHookTaskState applies state only if the routed pane still owns the
+// same agy conversation. Mirrors ApplyCodexHookTaskState so a delayed hook from
+// agy's shared language server cannot mutate another pane or a switched turn.
+func (h *relayHost) ApplyAgyHookTaskState(sid uuid.UUID, aiSessionID, state string) {
+	if h.server == nil || aiSessionID == "" {
+		return
+	}
+	h.mu.Lock()
+	active := h.sessions[sid]
+	h.mu.Unlock()
+	if active == nil || active.matchesAgyConversation == nil {
+		return
+	}
+	sess, ok := h.server.Registry().Get(sid)
+	if !ok {
+		return
+	}
+	sess.ApplyHookStateIf(state, func() bool {
+		return active.matchesAgyConversation(aiSessionID)
+	})
+}

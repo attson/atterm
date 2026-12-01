@@ -73,9 +73,20 @@ func TestAgyAdapter_ParseTurn(t *testing.T) {
 	}
 }
 
+type agySessionResolverFake struct {
+	byConversation map[string]uuid.UUID
+}
+
+func (f *agySessionResolverFake) ResolveAgySession(aiSessionID string) (uuid.UUID, bool) {
+	sid, ok := f.byConversation[aiSessionID]
+	return sid, ok
+}
+
 func TestHookServer_AgyFullLifecycle(t *testing.T) {
 	localSID := uuid.New()
+	staleDaemonSID := uuid.New()
 	convID := "b51526f6-431d-4616-a995-828fea5bd199"
+	unboundConvID := "93577449-00b9-425f-84ef-9973b0f3224c"
 
 	dir := t.TempDir()
 	transcript := filepath.Join(dir, "transcript.jsonl")
@@ -86,20 +97,28 @@ func TestHookServer_AgyFullLifecycle(t *testing.T) {
 	}
 
 	disp := &recordingDispatcher{}
-	sessions := &sessionsFake{known: map[string]bool{localSID.String(): true}}
+	sessions := &sessionsFake{known: map[string]bool{
+		localSID.String():       true,
+		staleDaemonSID.String(): true,
+	}}
 	taskSink := &taskSinkFake{}
 	aiSink := &aiIdentitySinkFake{}
 	promptSink := &promptSinkFake{}
 
 	h := NewHookServer(disp, sessions)
 	h.SetTaskStateSink(taskSink)
+	h.SetAgySessionResolver(&agySessionResolverFake{byConversation: map[string]uuid.UUID{
+		convID: localSID,
+	}})
 	h.SetAISessionIdentitySink(aiSink)
 	h.SetPromptSink(promptSink)
 
 	send := func(hookBody string) {
 		t.Helper()
 		payload := map[string]any{
-			"session_id": localSID.String(),
+			// Even if a stale daemon ATTERM_SESSION_ID were present, agy hooks
+			// must ignore it and route exclusively by conversationId.
+			"session_id": staleDaemonSID.String(),
 			"agent_kind": "agy",
 			"hook_input": json.RawMessage(hookBody),
 		}
@@ -112,6 +131,11 @@ func TestHookServer_AgyFullLifecycle(t *testing.T) {
 			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 		}
 	}
+
+	// 0. Unbound conversation (e.g. another pane or agy outside atterm) must be
+	// dropped completely before touching any sink or dispatcher.
+	send(`{"hookEventName":"PreInvocation","conversationId":"` + unboundConvID + `","lastUserInput":"wrong pane","invocationNum":1}`)
+	send(`{"hookEventName":"Stop","conversationId":"` + unboundConvID + `"}`)
 
 	// 1. SessionStart reports conversation identity.
 	send(`{"hookEventName":"SessionStart","conversationId":"` + convID + `"}`)
@@ -128,11 +152,11 @@ func TestHookServer_AgyFullLifecycle(t *testing.T) {
 	send(`{"hookEventName":"Stop","conversationId":"` + convID + `","transcriptPath":"` + transcript + `"}`)
 
 	identities := aiSink.identities()
-	if len(identities) == 0 || identities[0].kind != "agy" || identities[0].aiSessionID != convID {
-		t.Fatalf("aiSink.identities = %+v, want agy/%s", identities, convID)
+	if len(identities) != 1 || identities[0].sid != localSID.String() || identities[0].kind != "agy" || identities[0].aiSessionID != convID {
+		t.Fatalf("aiSink.identities = %+v, want single %s/agy/%s", identities, localSID, convID)
 	}
-	if len(promptSink.prompts) != 1 || promptSink.prompts[0] != "hello agy" {
-		t.Fatalf("promptSink.prompts = %+v, want single 'hello agy'", promptSink.prompts)
+	if len(promptSink.prompts) != 1 || promptSink.prompts[0] != "hello agy" || promptSink.sessionIDs[0] != localSID {
+		t.Fatalf("promptSink = %+v / %+v, want single 'hello agy' on %s", promptSink.prompts, promptSink.sessionIDs, localSID)
 	}
 	wantStates := []string{
 		proto.TaskStateRunning,
@@ -147,6 +171,9 @@ func TestHookServer_AgyFullLifecycle(t *testing.T) {
 	for i, want := range wantStates {
 		if gotStates[i] != want {
 			t.Fatalf("taskSink.states[%d] = %q, want %q", i, gotStates[i], want)
+		}
+		if taskSink.sessionIDs[i] != localSID {
+			t.Fatalf("taskSink.sessionIDs[%d] = %s, want %s", i, taskSink.sessionIDs[i], localSID)
 		}
 	}
 	if len(disp.turns) != 3 {

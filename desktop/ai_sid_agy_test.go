@@ -39,9 +39,16 @@ func TestAgyOSCIsFallbackTitle(t *testing.T) {
 		title, cwd string
 		want       bool
 	}{
+		{"", "/home/user/project", true},
 		{"agy", "/home/user/project", true},
 		{"antigravity", "/home/user/project", true},
+		{"~", "/home/user/project", true},
+		{"/home/user/project", "/home/user/project", true},
 		{"project", "/home/user/project", true},
+		{"..-canvas-front", "/home/attson/Projects/Wanxin/ad-ai-canvas-front", true},
+		{"..digital-human", "/home/attson/Projects/Wanxin/ai-digital-human", true},
+		{"attson@pop-os:~/Projects/project", "/home/attson/Projects/project", true},
+		{"..unrelated-dir", "/home/attson/Projects/Wanxin/ad-ai-canvas-front", false},
 		{"My Great Task", "/home/user/project", false},
 	}
 	for _, c := range cases {
@@ -54,6 +61,7 @@ func TestAgyOSCIsFallbackTitle(t *testing.T) {
 
 func TestAgyBindingLifecycle(t *testing.T) {
 	cwd := "/tmp/test-agy-binding"
+	otherCwd := "/tmp/test-agy-binding-other"
 	sid := "b51526f6-431d-4616-a995-828fea5bd199"
 
 	release1, ok1 := tryRegisterAgyBinding(cwd, sid)
@@ -62,13 +70,17 @@ func TestAgyBindingLifecycle(t *testing.T) {
 	}
 	defer release1()
 
-	if !agyBindingClaimed(cwd, sid) {
-		t.Errorf("binding should be claimed")
+	if !agyBindingClaimed(cwd, sid) || !agyBindingClaimed(otherCwd, sid) {
+		t.Errorf("binding should be claimed globally across cwds")
 	}
 
 	_, ok2 := tryRegisterAgyBinding(cwd, sid)
 	if ok2 {
-		t.Errorf("duplicate binding should fail")
+		t.Errorf("duplicate binding in same cwd should fail")
+	}
+	_, okOther := tryRegisterAgyBinding(otherCwd, sid)
+	if okOther {
+		t.Errorf("duplicate binding in different cwd should fail")
 	}
 
 	release1()
@@ -77,7 +89,7 @@ func TestAgyBindingLifecycle(t *testing.T) {
 		t.Errorf("binding should be released")
 	}
 
-	release3, ok3 := tryRegisterAgyBinding(cwd, sid)
+	release3, ok3 := tryRegisterAgyBinding(otherCwd, sid)
 	if !ok3 || release3 == nil {
 		t.Errorf("rebinding after release should succeed")
 	} else {

@@ -30,6 +30,7 @@ type SessionLookup interface {
 type TaskStateSink interface {
 	ApplyHookTaskState(sid uuid.UUID, state string)
 	ApplyCodexHookTaskState(sid uuid.UUID, aiSessionID, state string)
+	ApplyAgyHookTaskState(sid uuid.UUID, aiSessionID, state string)
 }
 
 // CodexSessionResolver maps the conversation id carried by every Codex hook to
@@ -38,6 +39,14 @@ type TaskStateSink interface {
 // used for routing.
 type CodexSessionResolver interface {
 	ResolveCodexSession(aiSessionID string) (uuid.UUID, bool)
+}
+
+// AgySessionResolver maps the conversationId carried by every agy hook to the
+// one active atterm session whose PTY process tree owns that conversation. agy
+// executes hooks from a shared language server daemon across terminals, so
+// inherited ATTERM_SESSION_ID cannot be used for routing.
+type AgySessionResolver interface {
+	ResolveAgySession(aiSessionID string) (uuid.UUID, bool)
 }
 
 // AISessionIdentitySink receives a SessionStart identity only after the Codex
@@ -79,6 +88,7 @@ type HookServer struct {
 	sessions      SessionLookup
 	taskSink      TaskStateSink
 	codex         CodexSessionResolver
+	agy           AgySessionResolver
 	aiSink        AISessionIdentitySink
 	promptSink    PromptSink
 	onSuspect     func()
@@ -121,6 +131,18 @@ func (h *HookServer) codexSessionResolver() CodexSessionResolver {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.codex
+}
+
+func (h *HookServer) SetAgySessionResolver(resolver AgySessionResolver) {
+	h.mu.Lock()
+	h.agy = resolver
+	h.mu.Unlock()
+}
+
+func (h *HookServer) agySessionResolver() AgySessionResolver {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.agy
 }
 
 // SetAISessionIdentitySink registers where resolver-confirmed agent conversation
@@ -225,6 +247,7 @@ func (h *HookServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var sid uuid.UUID
 	var codexConversationID string
+	var agyConversationID string
 	if req.AgentKind == "codex" {
 		aiSessionID, status := codexConversationIDForHook(req.HookInput)
 		if status != aiIdentityValid {
@@ -245,6 +268,29 @@ func (h *HookServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		codexConversationID = aiSessionID
 		if h.sessions != nil && !h.sessions.Exists(sid) {
 			logging.Warn("feishu-hook", "drop codex reason=session-unknown sid=%s", sid)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+	} else if req.AgentKind == "agy" {
+		aiSessionID, status := agyConversationIDForHook(req.HookInput)
+		if status != aiIdentityValid {
+			logging.Warn("feishu-hook", "drop agy reason=%s fields=hookEventName,conversationId", status)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		resolver := h.agySessionResolver()
+		var ok bool
+		if resolver != nil {
+			sid, ok = resolver.ResolveAgySession(aiSessionID)
+		}
+		if !ok || sid == uuid.Nil {
+			logging.Debug("feishu-hook", "drop agy reason=conversation-unbound ai_session_id=%s", aiSessionID)
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		agyConversationID = aiSessionID
+		if h.sessions != nil && !h.sessions.Exists(sid) {
+			logging.Warn("feishu-hook", "drop agy reason=session-unknown sid=%s", sid)
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -286,9 +332,12 @@ func (h *HookServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// docs/superpowers/specs/2026-08-16-hook-driven-task-state-design.md.
 	if state, ok := TaskStateForHook(req.AgentKind, req.HookInput); ok {
 		if sink := h.taskStateSink(); sink != nil {
-			if req.AgentKind == "codex" {
+			switch req.AgentKind {
+			case "codex":
 				sink.ApplyCodexHookTaskState(sid, codexConversationID, state)
-			} else {
+			case "agy":
+				sink.ApplyAgyHookTaskState(sid, agyConversationID, state)
+			default:
 				sink.ApplyHookTaskState(sid, state)
 			}
 		}
@@ -421,6 +470,23 @@ func codexConversationIDForHook(raw json.RawMessage) (string, aiIdentityStatus) 
 	return id.String(), aiIdentityValid
 }
 
+func agyConversationIDForHook(raw json.RawMessage) (string, aiIdentityStatus) {
+	var payload struct {
+		ConversationID string `json:"conversationId"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return "", aiIdentityInvalidJSON
+	}
+	if strings.TrimSpace(payload.ConversationID) == "" {
+		return "", aiIdentityMissingID
+	}
+	id, err := uuid.Parse(strings.TrimSpace(payload.ConversationID))
+	if err != nil || id == uuid.Nil {
+		return "", aiIdentityInvalidID
+	}
+	return id.String(), aiIdentityValid
+}
+
 func aiSessionIdentityForHook(agentKind string, raw json.RawMessage) (kind, sessionID string, status aiIdentityStatus) {
 	if agentKind == "agy" {
 		var payload struct {
@@ -430,7 +496,7 @@ func aiSessionIdentityForHook(agentKind string, raw json.RawMessage) (kind, sess
 		if json.Unmarshal(raw, &payload) != nil {
 			return "", "", aiIdentityInvalidJSON
 		}
-		if payload.HookEventName != "SessionStart" && payload.HookEventName != "PreInvocation" {
+		if payload.HookEventName != "SessionStart" {
 			return "", "", aiIdentityNotSessionStart
 		}
 		if strings.TrimSpace(payload.ConversationID) == "" {

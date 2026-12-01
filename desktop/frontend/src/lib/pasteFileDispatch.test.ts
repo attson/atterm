@@ -74,6 +74,29 @@ describe("dispatchPastedFile", () => {
     expect(paste).toHaveBeenCalledWith("'/tmp/A B' '/tmp/C D'");
   });
 
+  test("local: oversized file URL → injects source path without applying upload limit", async () => {
+    const paste = vi.fn();
+    const getLocalPaths = vi.fn(async () => ["/Users/a/Downloads/IMG_1604.MOV"]);
+    const sendPasteImage = vi.fn(async () => true);
+    const sendPasteFile = vi.fn(async () => true);
+    const file = makeFile("IMG_1604.MOV", "video/quicktime");
+    Object.defineProperty(file, "size", { value: 84 * 1024 * 1024 });
+    const items = [makeItem("video/quicktime", file)] as unknown as DataTransferItem[];
+
+    const result = await dispatchPastedFile(baseOpts({
+      items,
+      isLocalSession: true,
+      conn: { sendPasteImage, sendPasteFile },
+      paste,
+      getLocalPaths,
+    }));
+
+    expect(result).toBe("path-injected");
+    expect(paste).toHaveBeenCalledWith("/Users/a/Downloads/IMG_1604.MOV");
+    expect(sendPasteImage).not.toHaveBeenCalled();
+    expect(sendPasteFile).not.toHaveBeenCalled();
+  });
+
   test("local: image clipboard w/ no URLs → sendPasteImage fallback", async () => {
     const paste = vi.fn();
     const sendPasteImage = vi.fn(async () => true);

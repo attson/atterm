@@ -1,15 +1,36 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { TaskState } from "../lib/taskState";
-import { formatLastOutput } from "../lib/lastOutput";
+import { formatLastOutput, nextLastOutputUpdateDelay } from "../lib/lastOutput";
 
 const props = defineProps<{
   lastOutputAt?: number;
   taskState?: TaskState | string;
-  nowMs: number;
 }>();
 
-const display = computed(() => formatLastOutput(props.lastOutputAt, props.taskState, props.nowMs));
+const nowMs = ref(Date.now());
+let updateTimer: ReturnType<typeof setTimeout> | null = null;
+
+const display = computed(() => formatLastOutput(props.lastOutputAt, props.taskState, nowMs.value));
+
+function scheduleNextUpdate() {
+  if (updateTimer !== null) clearTimeout(updateTimer);
+  updateTimer = null;
+  nowMs.value = Date.now();
+  const delay = nextLastOutputUpdateDelay(props.lastOutputAt, props.taskState, nowMs.value);
+  if (delay === null) return;
+  updateTimer = setTimeout(scheduleNextUpdate, delay);
+}
+
+watch(
+  () => [props.lastOutputAt, props.taskState],
+  scheduleNextUpdate,
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  if (updateTimer !== null) clearTimeout(updateTimer);
+});
 </script>
 
 <template>

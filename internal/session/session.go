@@ -197,6 +197,10 @@ type Session struct {
 	// uses this so its async timer-driven waiting_input transitions reach
 	// the session-list subscribers. The hook runs OUTSIDE the lock.
 	onMetaChanged func()
+	// onActivityChanged, if set, receives throttled output-only activity. It is
+	// separate from onMetaChanged so a registry can merge activity globally
+	// without delaying task-state, title, cwd, or command changes.
+	onActivityChanged func()
 
 	// onInput, if set, fires after a TypeIn frame is accepted into the
 	// inbound queue. It runs outside s.mu so callers may inspect the session
@@ -495,13 +499,22 @@ func (s *Session) SetSubscriberCountHook(fn func(int)) {
 	s.mu.Unlock()
 }
 
-// SetMetaChangedHook registers a callback fired after Session-driven metadata
-// activity (silence-heuristic flips and throttled last-output refreshes). The
-// hook runs outside the lock. Typical use: have the registry owner pass
-// `registry.NotifyChange` so the session list view picks up the new state.
+// SetMetaChangedHook registers a callback fired after Session-driven semantic
+// metadata changes such as silence-heuristic state transitions. The hook runs
+// outside the lock. Output-only activity uses SetActivityChangedHook when one
+// is configured, and falls back to this hook for legacy callers.
 func (s *Session) SetMetaChangedHook(fn func()) {
 	s.mu.Lock()
 	s.onMetaChanged = fn
+	s.mu.Unlock()
+}
+
+// SetActivityChangedHook registers a callback for throttled output-only list
+// activity. When unset, activity falls back to the metadata hook for callers
+// that have not opted into separate activity coalescing.
+func (s *Session) SetActivityChangedHook(fn func()) {
+	s.mu.Lock()
+	s.onActivityChanged = fn
 	s.mu.Unlock()
 }
 
@@ -1205,16 +1218,6 @@ func (s *Session) updateTerminalState(data []byte) bool {
 		s.lastResizeMono = time.Time{}
 		inResizeGrace = false
 	}
-	listActivityDue := false
-	if !inResizeGrace {
-		s.meta.LastOutputAt = now.Unix()
-		listActivityDue = !s.listActivityNotifyDisabled &&
-			(s.lastListActivityNotify.IsZero() ||
-				now.Sub(s.lastListActivityNotify) >= listActivityNotifyInterval)
-		if listActivityDue {
-			s.lastListActivityNotify = now
-		}
-	}
 	if oscChanged {
 		changed = true
 	} else if !inResizeGrace && s.meta.TaskState != proto.TaskStateRunning && looksLikeWaitingInput(data) && s.meta.TaskState != proto.TaskStateWaitingInput {
@@ -1283,12 +1286,35 @@ func (s *Session) updateTerminalState(data []byte) bool {
 	} else if !restoredFromSilence {
 		s.noteRunningSilenceActivityLocked(data, now)
 	}
+	// A silence-derived waiting session remains inactive until enough output
+	// arrives inside the restore window to prove this is more than a cursor or
+	// spinner repaint. Keep its public activity clock stable for those tiny
+	// redraws so list-only clients do not render the row as "now" again.
+	listActivityDue := false
+	meaningfulActivity := !inResizeGrace &&
+		!(s.waitingFromSilence && s.meta.TaskState == proto.TaskStateWaitingInput)
+	if meaningfulActivity {
+		s.meta.LastOutputAt = now.Unix()
+		listActivityDue = !s.listActivityNotifyDisabled &&
+			(s.lastListActivityNotify.IsZero() ||
+				now.Sub(s.lastListActivityNotify) >= listActivityNotifyInterval)
+		if listActivityDue {
+			s.lastListActivityNotify = now
+		}
+	}
 	// Always reschedule at the tail. The helper itself decides whether to
 	// arm based on the post-update state + altScreen + detect-enabled flag.
 	s.rescheduleSilenceTimerLocked()
 	var metaHook func()
-	if restoredFromSilence || listActivityDue {
+	if restoredFromSilence {
 		metaHook = s.onMetaChanged
+	}
+	var activityHook func()
+	if listActivityDue {
+		activityHook = s.onActivityChanged
+		if activityHook == nil {
+			activityHook = s.onMetaChanged
+		}
 	}
 	s.mu.Unlock()
 	if echoInputHook != nil {
@@ -1302,6 +1328,9 @@ func (s *Session) updateTerminalState(data []byte) bool {
 		// the OUT bytes, but the registry NotifyChange path is what kicks
 		// list-only subscribers (e.g. the desktop sidebar).
 		metaHook()
+	}
+	if activityHook != nil {
+		activityHook()
 	}
 	return changed
 }

@@ -210,13 +210,16 @@ type sessionPTY interface {
 }
 
 type activeSession struct {
-	host                     sessionPTY
-	cleanup                  func()
-	restored                 bool // true when NewSession was invoked with AIKind set (recovery path)
-	applyHookAIIdentity      func(kind, aiSessionID string)
-	matchesCodexConversation func(aiSessionID string) bool
-	feishuUserActivated      atomic.Bool
-	inputHistory             *sessionInputHistory
+	host                             sessionPTY
+	cleanup                          func()
+	restored                         bool // true when NewSession was invoked with AIKind set (recovery path)
+	applyHookAIIdentity              func(kind, aiSessionID string)
+	matchesCodexConversation         func(aiSessionID string) bool
+	matchesAgyConversation           func(aiSessionID string) bool
+	ownsAgyProcessConversation       func(aiSessionID string) bool
+	adoptProcessOwnedAgyConversation func(aiSessionID string) bool
+	feishuUserActivated              atomic.Bool
+	inputHistory                     *sessionInputHistory
 }
 
 // startRelayHost opens the mini-relay's userstore, bootstraps a desktop-local
@@ -724,14 +727,65 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 	var resolveGeneration uint64
 	var currentResolveCancel context.CancelFunc
 	var currentResolveCtx context.Context
-	var currentSniffCancel context.CancelFunc
 	var currentAgyTitleCancel context.CancelFunc
 	var currentAgyBindingRelease func()
 	var currentResolveKind string
 	var currentResolveCwd string
 	var currentResolveSess *session.Session
 	var currentAISessionID string
+	var lastAgyAppliedTitle string
 	var restoredStartKind string
+
+	launchAgyTitleResolve := func(titleCtx context.Context, titleSess *session.Session, aiSID, initialApplied string) {
+		if titleCtx == nil || titleSess == nil || aiSID == "" {
+			return
+		}
+		go startAgyKnownTitleResolve(titleCtx, titleSess, aiSID, initialApplied, func(applied string) {
+			resolveMu.Lock()
+			lastAgyAppliedTitle = applied
+			resolveMu.Unlock()
+		})
+	}
+
+	// bindAgyConversationLocked claims aiSID globally, updates currentAISessionID,
+	// and prepares a fresh title-tracking context. Caller must hold resolveMu.
+	bindAgyConversationLocked := func(sess *session.Session, generationCtx context.Context, aiSID string, publish bool) (context.Context, *session.Session, string, bool) {
+		if aiSID == "" || currentResolveKind != "agy" || generationCtx == nil {
+			return nil, nil, "", false
+		}
+		if currentAISessionID == aiSID {
+			return nil, nil, "", true
+		}
+		release, ok := tryRegisterAgyBinding(currentResolveCwd, aiSID)
+		if !ok {
+			logWarn("ai-sid", "reject duplicate agy binding sid=%s cwd=%q", aiSID, currentResolveCwd)
+			return nil, nil, "", false
+		}
+		if currentAgyTitleCancel != nil {
+			currentAgyTitleCancel()
+			currentAgyTitleCancel = nil
+		}
+		if currentAgyBindingRelease != nil {
+			currentAgyBindingRelease()
+			currentAgyBindingRelease = nil
+		}
+		currentAgyBindingRelease = release
+		go func() {
+			<-generationCtx.Done()
+			release()
+		}()
+		currentAISessionID = aiSID
+		if publish {
+			h.onAISidCaptured(id, "agy", aiSID)
+		}
+		var titleCtx context.Context
+		if sess != nil {
+			var titleCancel context.CancelFunc
+			titleCtx, titleCancel = context.WithCancel(generationCtx)
+			currentAgyTitleCancel = titleCancel
+		}
+		return titleCtx, sess, lastAgyAppliedTitle, true
+	}
 
 	startResolveGeneration := func(sess *session.Session, kind, resolveCwd, initialSID string, awaitRestoredStart, blockHeuristic bool) {
 		resolveMu.Lock()
@@ -745,14 +799,17 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 		resolveGeneration++
 		generation := resolveGeneration
 		generationCtx, generationCancel := context.WithCancel(resolveCtx)
-		sniffCtx, sniffCancel := context.WithCancel(generationCtx)
 		currentResolveCancel = generationCancel
 		currentResolveCtx = generationCtx
-		currentSniffCancel = sniffCancel
 		currentAgyTitleCancel = nil
+		currentResolveKind = kind
 		currentResolveCwd = resolveCwd
 		currentResolveSess = sess
+		currentAISessionID = ""
 		initialBindingRejected := false
+		var agyTitleCtx context.Context
+		var agyTitleSess *session.Session
+		var agyInitialApplied string
 		if kind == "codex" && initialSID != "" {
 			release, ok := tryRegisterCodexBinding(resolveCwd, initialSID)
 			if !ok {
@@ -765,34 +822,21 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 					release()
 				}()
 			}
+			currentAISessionID = initialSID
 		} else if kind == "agy" && initialSID != "" {
-			release, ok := tryRegisterAgyBinding(resolveCwd, initialSID)
+			var ok bool
+			agyTitleCtx, agyTitleSess, agyInitialApplied, ok = bindAgyConversationLocked(sess, generationCtx, initialSID, false)
 			if !ok {
-				logWarn("ai-sid", "reject duplicate agy binding sid=%s cwd=%q", initialSID, resolveCwd)
 				initialSID = ""
 				initialBindingRejected = true
-			} else {
-				var releaseOnce sync.Once
-				safeRelease := func() { releaseOnce.Do(release) }
-				currentAgyBindingRelease = safeRelease
-				go func() {
-					<-generationCtx.Done()
-					safeRelease()
-				}()
 			}
+		} else {
+			currentAISessionID = initialSID
 		}
-		currentResolveKind = kind
-		currentAISessionID = initialSID
 		if awaitRestoredStart {
 			restoredStartKind = kind
 		} else {
 			restoredStartKind = ""
-		}
-		var agyTitleCtx context.Context
-		if kind == "agy" && initialSID != "" {
-			var titleCancel context.CancelFunc
-			agyTitleCtx, titleCancel = context.WithCancel(generationCtx)
-			currentAgyTitleCancel = titleCancel
 		}
 		resolveMu.Unlock()
 		var codexStreamOnce sync.Once
@@ -827,31 +871,42 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 			}
 			// A restored Codex/agy SID came from the previous pane generation
 			// (or an explicit resume invocation) and is already authoritative.
-			// Never fall back to cwd/mtime heuristics for that generation.
-			if (kind == "codex" || kind == "agy") && (initialSID != "" || initialBindingRejected || blockHeuristic) {
+			// Never fall back to cwd/mtime heuristics for that generation. On
+			// Linux, bare `agy -c` / `agy --resume` still runs process-lock
+			// tracking because startAgyResolve never uses cwd heuristics there.
+			if kind == "codex" && (initialSID != "" || initialBindingRejected || blockHeuristic) {
+				return
+			}
+			if kind == "agy" && (initialSID != "" || initialBindingRejected || (blockHeuristic && !agyProcessSessionLookupSupported)) {
 				return
 			}
 			logDebug("ai-sid", "classified session=%s kind=%s generation=%d — start resolve", id, kind, generation)
-			h.startSniffFn(sniffCtx, sess, resolveCwd, kind, pty.Pid(), func(aiSid string) {
+			h.startSniffFn(generationCtx, sess, resolveCwd, kind, pty.Pid(), func(aiSid string) {
+				var capturedTitleCtx context.Context
+				var capturedTitleSess *session.Session
+				var capturedInitialApplied string
 				resolveMu.Lock()
 				if generation == resolveGeneration {
-					// Keep validation + publication in one critical section. Otherwise
-					// a new generation could publish its clearing event after this
-					// check, then this stale callback could overwrite it with an old SID.
-					currentAISessionID = aiSid
-					h.onAISidCaptured(id, kind, aiSid)
-					startCodexStream(aiSid, initialSID == "")
+					if kind == "agy" {
+						capturedTitleCtx, capturedTitleSess, capturedInitialApplied, _ = bindAgyConversationLocked(sess, generationCtx, aiSid, true)
+					} else {
+						// Keep validation + publication in one critical section. Otherwise
+						// a new generation could publish its clearing event after this
+						// check, then this stale callback could overwrite it with an old SID.
+						currentAISessionID = aiSid
+						h.onAISidCaptured(id, kind, aiSid)
+						startCodexStream(aiSid, initialSID == "")
+					}
 				}
 				resolveMu.Unlock()
+				launchAgyTitleResolve(capturedTitleCtx, capturedTitleSess, aiSid, capturedInitialApplied)
 			})
 		}()
 		if kind == "codex" && initialSID != "" {
 			startCodexStream(initialSID, false)
 			go startCodexKnownTitleResolve(generationCtx, sess, resolveCwd, initialSID)
 		}
-		if agyTitleCtx != nil {
-			go startAgyKnownTitleResolve(agyTitleCtx, sess, initialSID)
-		}
+		launchAgyTitleResolve(agyTitleCtx, agyTitleSess, initialSID, agyInitialApplied)
 	}
 
 	var cleanupOnce sync.Once
@@ -870,6 +925,7 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 			currentResolveCwd = ""
 			currentResolveSess = nil
 			currentAISessionID = ""
+			lastAgyAppliedTitle = ""
 			resolveMu.Unlock()
 			resolveCancel()
 			cleanup()
@@ -892,6 +948,48 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 		defer resolveMu.Unlock()
 		return currentResolveKind == "codex" && currentAISessionID == aiSessionID
 	}
+	active.matchesAgyConversation = func(aiSessionID string) bool {
+		if aiSessionID == "" {
+			return false
+		}
+		resolveMu.Lock()
+		defer resolveMu.Unlock()
+		return currentResolveKind == "agy" && currentAISessionID == aiSessionID
+	}
+	active.ownsAgyProcessConversation = func(aiSessionID string) bool {
+		if aiSessionID == "" || !agyProcessSessionLookupSupported {
+			return false
+		}
+		resolveMu.Lock()
+		isAgy := currentResolveKind == "agy"
+		resolveMu.Unlock()
+		if !isAgy {
+			return false
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		owned, ok := agySessionOwnedByProcess(pty.Pid(), agyDataDir(home))
+		return ok && owned == aiSessionID
+	}
+	active.adoptProcessOwnedAgyConversation = func(aiSessionID string) bool {
+		if aiSessionID == "" {
+			return false
+		}
+		resolveMu.Lock()
+		if currentResolveKind != "agy" || currentResolveCtx == nil {
+			resolveMu.Unlock()
+			return false
+		}
+		titleCtx, titleSess, initialApplied, ok := bindAgyConversationLocked(currentResolveSess, currentResolveCtx, aiSessionID, true)
+		resolveMu.Unlock()
+		if !ok {
+			return false
+		}
+		launchAgyTitleResolve(titleCtx, titleSess, aiSessionID, initialApplied)
+		return true
+	}
 	if req.InputHistoryFromSessionID != "" {
 		previousID, err := uuid.Parse(req.InputHistoryFromSessionID)
 		if err != nil || previousID == uuid.Nil {
@@ -905,62 +1003,6 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 		if kind == "" || aiSessionID == "" {
 			resolveMu.Unlock()
 			logWarn("ai-sid", "ignore hook identity session=%s reason=empty-identity", id)
-			return
-		}
-		if kind == "agy" {
-			if currentResolveKind != "agy" {
-				resolveMu.Unlock()
-				logDebug("ai-sid", "ignore hook identity session=%s kind=%s reason=kind-mismatch current_kind=%s", id, kind, currentResolveKind)
-				return
-			}
-			if currentAISessionID == aiSessionID {
-				resolveMu.Unlock()
-				logDebug("ai-sid", "confirmed hook identity session=%s kind=%s", id, kind)
-				return
-			}
-			// agy runs directly inside this PTY so ATTERM_SESSION_ID uniquely
-			// identifies the pane. Adopt the authoritative conversationId from
-			// the hook (also handling /new or /resume switches inside agy).
-			if currentSniffCancel != nil {
-				currentSniffCancel()
-				currentSniffCancel = nil
-			}
-			if currentAgyTitleCancel != nil {
-				currentAgyTitleCancel()
-				currentAgyTitleCancel = nil
-			}
-			if currentAgyBindingRelease != nil {
-				currentAgyBindingRelease()
-				currentAgyBindingRelease = nil
-			}
-			if currentResolveCwd != "" {
-				if release, ok := tryRegisterAgyBinding(currentResolveCwd, aiSessionID); ok {
-					var releaseOnce sync.Once
-					safeRelease := func() { releaseOnce.Do(release) }
-					currentAgyBindingRelease = safeRelease
-					genCtx := currentResolveCtx
-					if genCtx != nil {
-						go func() {
-							<-genCtx.Done()
-							safeRelease()
-						}()
-					}
-				}
-			}
-			currentAISessionID = aiSessionID
-			h.onAISidCaptured(id, "agy", aiSessionID)
-			var titleCtx context.Context
-			sessCopy := currentResolveSess
-			if currentResolveCtx != nil && sessCopy != nil {
-				var titleCancel context.CancelFunc
-				titleCtx, titleCancel = context.WithCancel(currentResolveCtx)
-				currentAgyTitleCancel = titleCancel
-			}
-			resolveMu.Unlock()
-			logInfo("recovery", "agy hook conversation → session=%s sid=%s", id, aiSessionID)
-			if titleCtx != nil {
-				go startAgyKnownTitleResolve(titleCtx, sessCopy, aiSessionID)
-			}
 			return
 		}
 		if currentResolveKind != kind {

@@ -400,6 +400,14 @@ func (f *taskSinkFake) ApplyCodexHookTaskState(sid uuid.UUID, aiSessionID, state
 	f.conversationIDs = append(f.conversationIDs, aiSessionID)
 }
 
+func (f *taskSinkFake) ApplyAgyHookTaskState(sid uuid.UUID, aiSessionID, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, state)
+	f.sessionIDs = append(f.sessionIDs, sid)
+	f.conversationIDs = append(f.conversationIDs, aiSessionID)
+}
+
 func (f *taskSinkFake) states() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

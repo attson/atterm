@@ -304,6 +304,7 @@ func (a *App) startFeishu(ctx context.Context, cfg appConfig) {
 	// not the user has a Feishu binding at all.
 	svc.HookServer().SetTaskStateSink(a.host)
 	svc.HookServer().SetCodexSessionResolver(a.host)
+	svc.HookServer().SetAgySessionResolver(a.host)
 	svc.HookServer().SetAISessionIdentitySink(a.host)
 	svc.HookServer().SetPromptSink(a.host)
 

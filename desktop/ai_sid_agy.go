@@ -27,8 +27,9 @@ import (
 //
 // Resolution strategy:
 //   1. Linux process-tree fd inspection (agySessionOwnedByProcess): rootPID or its
-//      child agy process holds open presence/<sid>.lock or conversations/<sid>.db.
-//      This is exact and concurrency-safe.
+//      child agy process holds open presence/<sid>.lock. This is exact and
+//      concurrency-safe (conversations/<sid>.db is intentionally ignored because
+//      agy transiently opens other conversations' databases in the background).
 //   2. Cross-platform fallback: match cwd against workspace_uris in
 //      conversation_summaries.db within the generation time window. Guarded against
 //      same-cwd concurrency (aborts if ambiguous).
@@ -47,11 +48,13 @@ func agyDataDir(home string) string {
 	return filepath.Join(home, ".gemini", "antigravity-cli")
 }
 
+// activeAgyBindings tracks conversation IDs currently claimed by any live pane,
+// globally across all cwds so two panes can never claim the same agy conversation.
 var activeAgyBindings = struct {
 	sync.Mutex
-	byCwd map[string]map[string]int
+	bySID map[string]int
 }{
-	byCwd: make(map[string]map[string]int),
+	bySID: make(map[string]int),
 }
 
 var activeAgyResolvers = struct {
@@ -83,40 +86,36 @@ func agyResolverCount(cwd string) int {
 	return activeAgyResolvers.byCwd[key]
 }
 
-func tryRegisterAgyBinding(cwd, sid string) (func(), bool) {
-	key := filepath.Clean(cwd)
-	activeAgyBindings.Lock()
-	defer activeAgyBindings.Unlock()
-	sids := activeAgyBindings.byCwd[key]
-	if sids == nil {
-		sids = make(map[string]int)
-		activeAgyBindings.byCwd[key] = sids
-	}
-	if sids[sid] > 0 {
+func tryRegisterAgyBinding(_ string, sid string) (func(), bool) {
+	if sid == "" {
 		return nil, false
 	}
-	sids[sid]++
+	activeAgyBindings.Lock()
+	defer activeAgyBindings.Unlock()
+	if activeAgyBindings.bySID[sid] > 0 {
+		return nil, false
+	}
+	activeAgyBindings.bySID[sid]++
+	var once sync.Once
 	return func() {
-		activeAgyBindings.Lock()
-		defer activeAgyBindings.Unlock()
-		sids := activeAgyBindings.byCwd[key]
-		if sids != nil {
-			sids[sid]--
-			if sids[sid] <= 0 {
-				delete(sids, sid)
+		once.Do(func() {
+			activeAgyBindings.Lock()
+			defer activeAgyBindings.Unlock()
+			activeAgyBindings.bySID[sid]--
+			if activeAgyBindings.bySID[sid] <= 0 {
+				delete(activeAgyBindings.bySID, sid)
 			}
-			if len(sids) == 0 {
-				delete(activeAgyBindings.byCwd, key)
-			}
-		}
+		})
 	}, true
 }
 
-func agyBindingClaimed(cwd, sid string) bool {
-	key := filepath.Clean(cwd)
+func agyBindingClaimed(_ string, sid string) bool {
+	if sid == "" {
+		return false
+	}
 	activeAgyBindings.Lock()
 	defer activeAgyBindings.Unlock()
-	return activeAgyBindings.byCwd[key][sid] > 0
+	return activeAgyBindings.bySID[sid] > 0
 }
 
 func agyWorkspaceMatchesCwd(urisJSON, cwd string) bool {
@@ -241,9 +240,6 @@ func agyConversationFileModTime(dataDir, sid string) (time.Time, bool) {
 }
 
 func startAgyResolve(ctx context.Context, sess *session.Session, cwd string, rootPID int, onCapture func(sid string)) {
-	unregister := registerAgyResolver(cwd)
-	defer unregister()
-
 	home, err := os.UserHomeDir()
 	if err != nil {
 		logWarn("ai-sid", "no home for agy resolve: %v", err)
@@ -251,17 +247,17 @@ func startAgyResolve(ctx context.Context, sess *session.Session, cwd string, roo
 	}
 	dataDir := agyDataDir(home)
 
-	capture := func(sid string) bool {
-		release, ok := tryRegisterAgyBinding(cwd, sid)
-		if !ok {
-			return false
-		}
-		defer release()
-		onCapture(sid)
-		unregister()
-		trackAgyTitle(ctx, sess, dataDir, sid)
-		return true
+	// On Linux, presence/<UUID>.lock on the PTY process tree is authoritative
+	// and never confuses a fresh idle agy with another conversation. Track it
+	// continuously so /new or /resume inside the same agy process seamlessly
+	// switches the bound SID and title without falling back to cwd heuristics.
+	if agyProcessSessionLookupSupported && rootPID > 0 {
+		trackAgyByProcessLock(ctx, rootPID, dataDir, onCapture)
+		return
 	}
+
+	unregister := registerAgyResolver(cwd)
+	defer unregister()
 
 	generationStartedAt := time.Now()
 	pendingSID := ""
@@ -273,16 +269,6 @@ func startAgyResolve(ctx context.Context, sess *session.Session, cwd string, roo
 		case <-ctx.Done():
 			return
 		case <-time.After(agyResolveInterval):
-		}
-
-		if agyProcessSessionLookupSupported && rootPID > 0 {
-			if sid, ok := agySessionOwnedByProcess(rootPID, dataDir); ok {
-				if !agyBindingClaimed(cwd, sid) {
-					if capture(sid) {
-						return
-					}
-				}
-			}
 		}
 
 		if agyResolverCount(cwd) > 1 {
@@ -314,15 +300,30 @@ func startAgyResolve(ctx context.Context, sess *session.Session, cwd string, roo
 			if time.Since(pendingSince) < agyCandidateSettle {
 				continue
 			}
-			if capture(sid) {
-				return
-			}
+			onCapture(sid)
+			return
 		case len(fresh) >= 2:
 			logWarn("ai-sid", "agy resolve ambiguous (%d candidates in %s) — abort", len(fresh), cwd)
 			return
 		default:
 			pendingSID = ""
 			pendingSince = time.Time{}
+		}
+	}
+}
+
+func trackAgyByProcessLock(ctx context.Context, rootPID int, dataDir string, onCapture func(sid string)) {
+	lastReportedSID := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(agyResolveInterval):
+		}
+
+		if sid, ok := agySessionOwnedByProcess(rootPID, dataDir); ok && sid != lastReportedSID {
+			lastReportedSID = sid
+			onCapture(sid)
 		}
 	}
 }
@@ -364,21 +365,49 @@ func readAgyTitle(dataDir, sid string) (string, bool) {
 
 func agyOSCIsFallbackTitle(title, cwd string) bool {
 	stripped := strings.TrimSpace(title)
-	if stripped == "agy" || stripped == "antigravity" {
+	if stripped == "" || stripped == "agy" || stripped == "antigravity" || stripped == "~" {
 		return true
 	}
-	base := filepath.Base(filepath.Clean(cwd))
-	return cwd != "" && base != "." && base != string(filepath.Separator) && stripped == base
+	if cwd == "" {
+		return false
+	}
+	cleanCwd := filepath.Clean(cwd)
+	if stripped == cleanCwd {
+		return true
+	}
+	base := filepath.Base(cleanCwd)
+	if base == "." || base == string(filepath.Separator) {
+		return false
+	}
+	if stripped == base {
+		return true
+	}
+	// Many zsh themes (e.g. oh-my-zsh) truncate long directory titles to
+	// "..<suffix>" such as "..-canvas-front", "..digital-human", or "..jects/foo/bar".
+	if strings.HasPrefix(stripped, "..") {
+		suffix := strings.TrimPrefix(stripped, "..")
+		if suffix != "" && strings.HasSuffix(cleanCwd, suffix) {
+			return true
+		}
+	}
+	// Common bash/zsh prompt titles of the form "user@host:~/path/to/base".
+	if strings.Contains(stripped, ":") && strings.HasSuffix(stripped, base) {
+		return true
+	}
+	return false
 }
 
-func trackAgyTitle(ctx context.Context, sess *session.Session, dataDir, sid string) {
-	lastApplied := ""
+func trackAgyTitle(ctx context.Context, sess *session.Session, dataDir, sid, initialApplied string, onApplied func(string)) {
+	lastApplied := initialApplied
 	for {
 		if title, ok := readAgyTitle(dataDir, sid); ok && title != "" {
 			info := sess.Info()
 			if title != info.Title && (info.Title == "" || info.Title == lastApplied || agyOSCIsFallbackTitle(info.Title, info.Cwd)) {
 				if sess.CompareAndSwapTitle(info.Title, title) {
 					lastApplied = title
+					if onApplied != nil {
+						onApplied(title)
+					}
 				}
 			}
 		}
@@ -390,7 +419,7 @@ func trackAgyTitle(ctx context.Context, sess *session.Session, dataDir, sid stri
 	}
 }
 
-func startAgyKnownTitleResolve(ctx context.Context, sess *session.Session, sid string) {
+func startAgyKnownTitleResolve(ctx context.Context, sess *session.Session, sid, initialApplied string, onApplied func(string)) {
 	if sid == "" {
 		return
 	}
@@ -400,5 +429,5 @@ func startAgyKnownTitleResolve(ctx context.Context, sess *session.Session, sid s
 		return
 	}
 	dataDir := agyDataDir(home)
-	trackAgyTitle(ctx, sess, dataDir, sid)
+	trackAgyTitle(ctx, sess, dataDir, sid, initialApplied, onApplied)
 }

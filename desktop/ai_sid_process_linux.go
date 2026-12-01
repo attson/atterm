@@ -73,18 +73,18 @@ func codexRolloutOwnedByProcess(rootPID int, files map[string]codexRolloutFileIn
 	return "", false
 }
 
-// agySessionOwnedByProcess searches rootPID and its descendants for open
-// files pointing to agy presence locks or conversation databases. Presence
-// locks are held exclusively by the active conversation that owns the process,
-// whereas conversation .db files can occasionally be opened transiently while
-// reading summaries; therefore lock matches take precedence over db matches.
+// agySessionOwnedByProcess searches rootPID and its descendants for an open
+// presence/<UUID>.lock file under dataDir. Only presence locks are considered:
+// agy's background summary watcher transiently opens OTHER conversations'
+// conversations/<UUID>.db files even in a brand-new idle CLI before any
+// conversation exists, whereas presence/<UUID>.lock is held exclusively by the
+// conversation owned by this process.
 func agySessionOwnedByProcess(rootPID int, dataDir string) (string, bool) {
 	if rootPID <= 0 || dataDir == "" {
 		return "", false
 	}
 	cleanDataDir := filepath.Clean(dataDir)
 	lockMatches := make(map[string]struct{})
-	dbMatches := make(map[string]struct{})
 	queue := []int{rootPID}
 	seen := make(map[int]struct{})
 	for len(queue) > 0 {
@@ -102,27 +102,12 @@ func agySessionOwnedByProcess(rootPID int, dataDir string) (string, bool) {
 				continue
 			}
 			cleanTarget := filepath.Clean(target)
-			if !strings.HasPrefix(cleanTarget, cleanDataDir) {
-				continue
-			}
 			base := filepath.Base(cleanTarget)
-			dir := filepath.Base(filepath.Dir(cleanTarget))
-			if dir == "presence" && strings.HasSuffix(base, ".lock") {
+			parent := filepath.Dir(cleanTarget)
+			if filepath.Base(parent) == "presence" && filepath.Dir(parent) == cleanDataDir && strings.HasSuffix(base, ".lock") {
 				stem := strings.TrimSuffix(base, ".lock")
 				if u, err := uuid.Parse(stem); err == nil && u.String() == stem {
 					lockMatches[stem] = struct{}{}
-				}
-			} else if dir == "conversations" {
-				var stem string
-				if strings.HasSuffix(base, ".db") {
-					stem = strings.TrimSuffix(base, ".db")
-				} else if strings.HasSuffix(base, ".db-wal") {
-					stem = strings.TrimSuffix(base, ".db-wal")
-				}
-				if stem != "" {
-					if u, err := uuid.Parse(stem); err == nil && u.String() == stem {
-						dbMatches[stem] = struct{}{}
-					}
 				}
 			}
 		}
@@ -139,18 +124,11 @@ func agySessionOwnedByProcess(rootPID int, dataDir string) (string, bool) {
 		}
 	}
 
-	if len(lockMatches) == 1 {
-		for sid := range lockMatches {
-			return sid, true
-		}
-	}
-	if len(lockMatches) > 1 {
+	if len(lockMatches) != 1 {
 		return "", false
 	}
-	if len(dbMatches) == 1 {
-		for sid := range dbMatches {
-			return sid, true
-		}
+	for sid := range lockMatches {
+		return sid, true
 	}
 	return "", false
 }

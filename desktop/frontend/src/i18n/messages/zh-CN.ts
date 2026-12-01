@@ -1748,10 +1748,11 @@ export const zhCN = {
         modeLabel: "会话标签配色模式",
         neutral: "中性",
         category: "分类色",
-        hint: "分类色用于 SSH、codex 和 claude；其他标签保持中性。",
+        hint: "分类色用于 SSH、codex、claude 和 agy；其他标签保持中性。",
         sshColor: "SSH 标签颜色",
         codexColor: "codex 标签颜色",
         claudeColor: "claude 标签颜色",
+        agyColor: "agy 标签颜色",
         resetOne: "重置 {label} 颜色",
         resetAll: "全部恢复默认",
         saveError: "无法保存标签颜色，请检查本地存储权限。",
@@ -1868,7 +1869,7 @@ export const zhCN = {
         "一个置顶的小窗口，显示哪些会话在跑、失败了、或者在等你输入——AI agent 和普通 shell 一视同仁。点会话行可直接跳到对应标签页。",
       aiOnly: "仅显示 AI 会话",
       aiOnlyHint:
-        "只显示跑着 claude / codex / aider 的会话。默认关闭：会话状态来自 OSC 133，任何命令都适用。",
+        "只显示跑着 claude / codex / agy / aider 的会话。默认关闭：会话状态来自 OSC 133，任何命令都适用。",
     },
     translate: {
       title: "翻译",

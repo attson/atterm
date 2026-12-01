@@ -175,6 +175,8 @@ export namespace hookinstall {
 	    codex_settings_ok: boolean;
 	    codex_trust_path: string;
 	    codex_trust_ok: boolean;
+	    agy_settings_path: string;
+	    agy_settings_ok: boolean;
 	    last_error: string;
 	    last_check: string;
 	
@@ -194,6 +196,8 @@ export namespace hookinstall {
 	        this.codex_settings_ok = source["codex_settings_ok"];
 	        this.codex_trust_path = source["codex_trust_path"];
 	        this.codex_trust_ok = source["codex_trust_ok"];
+	        this.agy_settings_path = source["agy_settings_path"];
+	        this.agy_settings_ok = source["agy_settings_ok"];
 	        this.last_error = source["last_error"];
 	        this.last_check = source["last_check"];
 	    }

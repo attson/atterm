@@ -1155,6 +1155,9 @@ func startAIResolve(ctx context.Context, sess *session.Session, cwd, kind string
 	case "codex":
 		logDebug("ai-sid", "ai resolve start kind=codex cwd=%s", cwd)
 		startCodexFileResolve(ctx, sess, cwd, rootPID, onCapture)
+	case "agy":
+		logDebug("ai-sid", "ai resolve start kind=agy cwd=%s", cwd)
+		startAgyResolve(ctx, sess, cwd, rootPID, onCapture)
 	default:
 		// aider and unknown kinds: nothing to resolve.
 	}

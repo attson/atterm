@@ -24,6 +24,8 @@ type State struct {
 	CodexSettingsOK   bool   `json:"codex_settings_ok"`
 	CodexTrustPath    string `json:"codex_trust_path"`
 	CodexTrustOK      bool   `json:"codex_trust_ok"`
+	AgySettingsPath   string `json:"agy_settings_path"`
+	AgySettingsOK     bool   `json:"agy_settings_ok"`
 	LastError         string `json:"last_error"`
 	// LastCheck is an RFC3339 timestamp. It is a string rather than a
 	// time.Time so the Wails binding generator can map it to a TS `string`
@@ -31,16 +33,16 @@ type State struct {
 	LastCheck string `json:"last_check"`
 }
 
-// Healthy returns true when both agents' hook surfaces are OK and auto-install is on.
+// Healthy returns true when all supported agents' hook surfaces are OK and auto-install is on.
 func (s State) Healthy() bool {
-	return s.Enabled && s.BinaryOK && s.SettingsOK && s.CodexSettingsOK && s.CodexTrustOK
+	return s.Enabled && s.BinaryOK && s.SettingsOK && s.CodexSettingsOK && s.CodexTrustOK && s.AgySettingsOK
 }
 
 // RepairNeeded excludes Codex trust: only Codex may approve a changed hook.
 // Re-running Install for a missing trust record cannot fix it and would turn
 // every Settings poll into a pointless repair loop.
 func (s State) RepairNeeded() bool {
-	return s.Enabled && (!s.BinaryOK || !s.SettingsOK || !s.CodexSettingsOK)
+	return s.Enabled && (!s.BinaryOK || !s.SettingsOK || !s.CodexSettingsOK || !s.AgySettingsOK)
 }
 
 // Check is a pure read of the current on-disk state. Does NOT mutate
@@ -65,6 +67,7 @@ func checkAt(home string, enabled bool) State {
 		SettingsPath:      claudeSettingsPath(home),
 		CodexSettingsPath: codexHooksPath(home),
 		CodexTrustPath:    codexConfigPath(home),
+		AgySettingsPath:   agyHooksPath(home),
 		LastCheck:         time.Now().Format(time.RFC3339),
 	}
 	if !enabled {
@@ -83,6 +86,8 @@ func checkAt(home string, enabled bool) State {
 	codexOK, trustOK, codexErr, trustErr := checkCodexHealth(home, s.BinaryPath)
 	s.CodexSettingsOK = codexOK
 	s.CodexTrustOK = trustOK
+	agyOK, agyErr := checkAgyHealth(home, s.BinaryPath)
+	s.AgySettingsOK = agyOK
 
 	switch {
 	case binErr != "":
@@ -91,6 +96,8 @@ func checkAt(home string, enabled bool) State {
 		s.LastError = setErr
 	case codexErr != "":
 		s.LastError = codexErr
+	case agyErr != "":
+		s.LastError = agyErr
 	case trustErr != "":
 		s.LastError = trustErr
 	}

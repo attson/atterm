@@ -27,7 +27,7 @@ const groupByIds: TaskGroupBy[] = ["host", "state"];
 const preset = useTaskPreset();
 const groupBy = useTaskGroupBy();
 const labelAppearance = useSessionLabelAppearance();
-const labelColorKeys: SessionLabelColorKey[] = ["ssh", "codex", "claude"];
+const labelColorKeys: SessionLabelColorKey[] = ["ssh", "codex", "claude", "agy"];
 
 onMounted(async () => {
   try {

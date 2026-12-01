@@ -1,19 +1,19 @@
 ---
-description: Track and recover Claude Code, Codex, Aider, and Gemini CLI sessions in AT Term, including the exact boundaries of resume and Feishu support.
+description: Track and recover Claude Code, Codex, Antigravity CLI (agy), and Aider sessions in AT Term, including the exact boundaries of resume and Feishu support.
 ---
 
 # AI agents and Feishu
 
 ## Start and recognize an agent
 
-Run `claude`, `codex`, `aider`, or `gemini` normally in an AT Term shell. The session sidebar shows the agent type and task state. When a command completes, fails, or waits for input, desktop notifications, Web Push, or Feishu can route you back to the correct session.
+Run `claude`, `codex`, `agy`, or `aider` normally in an AT Term shell. The session sidebar shows the agent type and task state. When a command completes, fails, or waits for input, desktop notifications, Web Push, or Feishu can route you back to the correct session.
 
 | Agent | Recognized | Restore the previous conversation | Feishu AskUserQuestion |
 |---|---:|---|---:|
 | Claude Code | Yes | Uses `claude --resume` when a verified session id exists | Yes |
 | Codex | Yes | Uses `codex resume` when a verified session id exists | No |
+| Antigravity CLI (`agy`) | Yes | Uses `agy --resume` when a verified session id exists (with lifecycle hook state & Feishu streaming) | No |
 | Aider | Yes | Replays the full launch command; chat history is not guaranteed | No |
-| Gemini CLI | Yes | Not supported yet | No |
 
 Recovery follows a strict rule: it is better to open a normal shell than resume the wrong conversation. AT Term injects a resume command only when it can verify the session id, and preserves other launch flags.
 

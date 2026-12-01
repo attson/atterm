@@ -1,19 +1,19 @@
 ---
-description: 在 AT Term 中跟踪和恢复 Claude Code、Codex、Aider、Gemini CLI 会话，并通过飞书卡片远程处理 AskUserQuestion。
+description: 在 AT Term 中跟踪和恢复 Claude Code、Codex、Antigravity CLI (agy)、Aider 会话，并通过飞书卡片远程处理 AskUserQuestion。
 ---
 
 # AI Agent 与 Feishu
 
 ## 启动与识别
 
-在 AT Term 的 shell 中照常运行 `claude`、`codex`、`aider` 或 `gemini`。会话侧栏会显示对应类型和运行状态；命令结束、失败或等待输入时，可以通过桌面通知、Web Push 或 Feishu 回到正确的 session。
+在 AT Term 的 shell 中照常运行 `claude`、`codex`、`agy` 或 `aider`。会话侧栏会显示对应类型和运行状态；命令结束、失败或等待输入时，可以通过桌面通知、Web Push 或 Feishu 回到正确的 session。
 
 | Agent | 自动识别 | 重启后恢复原对话 | Feishu AskUserQuestion |
 |---|---:|---|---:|
 | Claude Code | 是 | 已捕获会话 id 时使用 `claude --resume` | 是 |
 | Codex | 是 | 已捕获会话 id 时使用 `codex resume` | 否 |
+| Antigravity CLI (`agy`) | 是 | 已捕获会话 id 时使用 `agy --resume`（支持 lifecycle hook 状态驱动与飞书流式输出） | 否 |
 | Aider | 是 | 重放完整启动命令，不保证恢复聊天历史 | 否 |
-| Gemini CLI | 是 | 暂不支持 | 否 |
 
 恢复遵循“宁可不恢复，也不恢复错对话”：AT Term 只有在能确认会话 id 时才注入 resume；否则在原 cwd 打开普通 shell。启动命令中的其他参数会保留。
 

@@ -31,6 +31,7 @@ describe("useSessionLabelAppearance", () => {
       ssh: "#123456",
       codex: DEFAULT_SESSION_LABEL_COLORS.codex,
       claude: "#ABCDEF",
+      agy: DEFAULT_SESSION_LABEL_COLORS.agy,
     });
   });
 

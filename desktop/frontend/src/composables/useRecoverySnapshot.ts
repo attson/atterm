@@ -16,13 +16,13 @@ import { errText, logWarn } from "../lib/log";
 // map lets read-only consumers such as session details update as soon as the
 // sniffer confirms an id; the snapshot watchers below do not subscribe to it.
 type AIState = {
-  kind: "claude" | "codex" | "aider";
+  kind: "claude" | "codex" | "aider" | "agy";
   session_id: string;
   captured_at_unix: number;
 };
 
 function isAIKind(kind: string): kind is AIState["kind"] {
-  return kind === "claude" || kind === "codex" || kind === "aider";
+  return kind === "claude" || kind === "codex" || kind === "aider" || kind === "agy";
 }
 
 // Default debounce intervals. Structural changes (tabs/panes/AI capture)
@@ -264,7 +264,7 @@ export function useRecoverySnapshot(args: UseRecoverySnapshotArgs) {
   const evtOn = args.onEvent ?? ((name, cb) => usePlatform().events.on(name, cb));
   const off = evtOn("recovery:ai-sid", (payload: any) => {
     const sid: string = payload?.session_id ?? "";
-    const kind = (payload?.kind ?? "") as "claude" | "codex" | "aider" | "";
+    const kind = (payload?.kind ?? "") as "claude" | "codex" | "aider" | "agy" | "";
     const aiSid: string = payload?.ai_session_id ?? "";
     if (!sid || !kind) return;
     if (!isAIKind(kind)) return;

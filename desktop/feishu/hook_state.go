@@ -23,6 +23,16 @@ var hookAttentionEvent = map[string]string{
 	"codex":       "PermissionRequest",
 }
 
+// agyHookStateByEvent maps Antigravity CLI (agy) camelCase hookEventName values
+// onto task states.
+var agyHookStateByEvent = map[string]string{
+	"PreInvocation":  proto.TaskStateRunning,
+	"PostInvocation": proto.TaskStateRunning,
+	"PreToolUse":     proto.TaskStateRunning,
+	"PostToolUse":    proto.TaskStateRunning,
+	"Stop":           proto.TaskStateWaitingInput,
+}
+
 // TaskStateForHook returns the task state a hook payload implies, and whether it
 // implies one at all.
 //
@@ -31,6 +41,16 @@ var hookAttentionEvent = map[string]string{
 // state machine completely, and decoding more would only add ways for the two
 // sources to disagree.
 func TaskStateForHook(agentKind string, hookInput json.RawMessage) (string, bool) {
+	if agentKind == "agy" {
+		var p struct {
+			HookEventName string `json:"hookEventName"`
+		}
+		if err := json.Unmarshal(hookInput, &p); err != nil {
+			return "", false
+		}
+		state, ok := agyHookStateByEvent[p.HookEventName]
+		return state, ok
+	}
 	attention, known := hookAttentionEvent[agentKind]
 	if !known {
 		return "", false

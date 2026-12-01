@@ -1778,10 +1778,11 @@ export const en = {
         modeLabel: "Session label color mode",
         neutral: "Neutral",
         category: "Category colors",
-        hint: "Category colors apply to SSH, codex, and claude; other labels stay neutral.",
+        hint: "Category colors apply to SSH, codex, claude, and agy; other labels stay neutral.",
         sshColor: "SSH label color",
         codexColor: "codex label color",
         claudeColor: "claude label color",
+        agyColor: "agy label color",
         resetOne: "Reset {label} color",
         resetAll: "Reset all",
         saveError: "Could not save label colors. Check local storage access.",
@@ -1898,7 +1899,7 @@ export const en = {
         "A small always-on-top window showing which sessions are running, failed, or waiting for you — AI agents and plain shells alike. Click a row to jump to that tab.",
       aiOnly: "Only show AI sessions",
       aiOnlyHint:
-        "Limits the widget to sessions running claude / codex / aider. Off by default: session state comes from OSC 133, so it works for any command.",
+        "Limits the widget to sessions running claude / codex / agy / aider. Off by default: session state comes from OSC 133, so it works for any command.",
     },
     translate: {
       title: "Translate",

@@ -22,7 +22,7 @@ This manual is organized around the task you want to complete. Start with the de
 - [SSH and files](/en/guide/ssh-files): host management, Termius / SSH config import, file browsing, and transfer.
 - [Productivity tools](/en/guide/productivity): input history, quick templates, Snippets, and default shortcuts.
 - [Remote takeover and sessions](/en/guide/remote-takeover): task state, pinning and search, notifications, recovery, the desktop widget, Web, and mobile.
-- [AI agents and Feishu](/en/guide/ai-agents): recognition and recovery boundaries for Claude Code, Codex, Aider, and Gemini CLI, plus Feishu interaction.
+- [AI agents and Feishu](/en/guide/ai-agents): recognition and recovery boundaries for Claude Code, Codex, Antigravity CLI (agy), and Aider, plus Feishu interaction.
 - [Settings](/en/guide/settings): appearance, tasks, connections, devices, plugins, updates, and diagnostics by platform.
 
 ## Remote access and security

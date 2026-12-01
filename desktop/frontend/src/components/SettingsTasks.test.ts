@@ -51,14 +51,14 @@ describe("SettingsTasks", () => {
     expect(set).toHaveBeenCalledWith(true);
   });
 
-  test("offers neutral and category modes with three color controls", async () => {
+  test("offers neutral and category modes with four color controls", async () => {
     vi.spyOn(api, "getTaskPreset").mockResolvedValue("iconOnly");
     vi.spyOn(api, "getTaskSidebarCollapsed").mockResolvedValue(false);
     const w = mount(SettingsTasks);
     await flushPromises();
 
     expect(w.findAll('[data-test^="session-label-mode-"]')).toHaveLength(2);
-    expect(w.findAll('input[type="color"][data-test^="session-label-color-"]')).toHaveLength(3);
+    expect(w.findAll('input[type="color"][data-test^="session-label-color-"]')).toHaveLength(4);
     expect(w.get('[data-test="session-label-preview-ssh"]').text()).toBe("SSH");
   });
 

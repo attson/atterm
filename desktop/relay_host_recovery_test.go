@@ -645,6 +645,54 @@ func TestRelayHost_NewSession_UnresolvedRestoredKindDoesNotConsumeManualLaunch(t
 	}
 }
 
+func TestRelayHost_AgyExplicitResumeAndHookIdentity(t *testing.T) {
+	h := newTestRelayHost(t)
+	type event struct {
+		kind string
+		sid  string
+	}
+	events := make(chan event, 8)
+	h.aiSidCallback = func(_ uuid.UUID, kind, aiSid string) {
+		events <- event{kind: kind, sid: aiSid}
+	}
+	sniffStarted := make(chan string, 4)
+	h.startSniffFn = func(ctx context.Context, _ *session.Session, _ string, kind string, _ int, _ func(string)) {
+		sniffStarted <- kind
+		<-ctx.Done()
+	}
+
+	cwd := t.TempDir()
+	id, err := h.NewSession(context.Background(), NewSessionReq{
+		Command: "/bin/sh", Cwd: cwd, Cols: 80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	sess, ok := h.server.Registry().Get(id)
+	if !ok {
+		t.Fatalf("session %s not found", id)
+	}
+
+	// 1. Explicit `agy --resume <uuid>` binds directly without starting heuristic sniff.
+	explicitSID := "b51526f6-431d-4616-a995-828fea5bd199"
+	sess.PushOut(1, []byte("\x1b]133;C;agy --resume "+explicitSID+"\x07"))
+	if got := receiveAIEvent(t, events); got != (event{kind: "agy", sid: explicitSID}) {
+		t.Fatalf("explicit agy resume event = %+v, want sid=%s", got, explicitSID)
+	}
+	select {
+	case kind := <-sniffStarted:
+		t.Fatalf("explicit agy resume must not start heuristic sniff, got kind=%q", kind)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	// 2. Switching conversation inside agy via SessionStart/PreInvocation hook updates the active SID.
+	switchedSID := "2753c6bb-55bb-432e-a68e-8379c833bc82"
+	h.ApplyHookAISessionIdentity(id, "agy", switchedSID)
+	if got := receiveAIEvent(t, events); got != (event{kind: "agy", sid: switchedSID}) {
+		t.Fatalf("hook identity switch event = %+v, want sid=%s", got, switchedSID)
+	}
+}
+
 func receiveAIEvent[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
 	select {

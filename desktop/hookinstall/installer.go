@@ -61,10 +61,13 @@ func installAt(home string) error {
 		return err
 	}
 
-	// Codex keeps its hooks in its own file. A failure there must not fail the
-	// whole install: plenty of users have claude and no codex, and the reverse.
+	// Codex and agy keep their hooks in their own files. A failure there must not
+	// fail the whole install: plenty of users only use one CLI.
 	if err := installCodexAt(home, link); err != nil {
 		logging.Warn("hookinstall", "codex hooks: %v", err)
+	}
+	if err := installAgyAt(home, link); err != nil {
+		logging.Warn("hookinstall", "agy hooks: %v", err)
 	}
 
 	merged := make([][]HookEntry, len(ownedSlots))
@@ -88,6 +91,9 @@ func installAt(home string) error {
 func uninstallAt(home string) error {
 	if err := uninstallCodexAt(home); err != nil {
 		logging.Warn("hookinstall", "codex hooks: %v", err)
+	}
+	if err := uninstallAgyAt(home); err != nil {
+		logging.Warn("hookinstall", "agy hooks: %v", err)
 	}
 	link := attermHookSymlink(home)
 	if _, err := os.Lstat(link); err == nil {

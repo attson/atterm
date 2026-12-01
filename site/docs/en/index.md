@@ -45,7 +45,7 @@ hero:
 
 <div class="capability-rows">
   <section><h3>Session state and takeover</h3><p>OSC 133 derives running, waiting, done, and failed states. Remote clients start as viewers and write only after an explicit takeover. No PTY bytes are uploaded while nobody watches.</p></section>
-  <section><h3>AI integration with clear boundaries</h3><p>Claude Code, Codex, Aider, and Gemini CLI are recognized. Claude and Codex support session-ID resume, Aider replays its launch command, and Notification hooks plus Feishu AskUserQuestion currently apply only to Claude Code.</p></section>
+  <section><h3>AI integration with clear boundaries</h3><p>Claude Code, Codex, Antigravity CLI (agy), and Aider are recognized. Claude, Codex, and agy support session-ID resume, Aider replays its launch command, and Notification hooks plus Feishu AskUserQuestion currently apply only to Claude Code.</p></section>
   <section><h3>End-to-end encryption and permissions</h3><p>With E2EE enabled, terminal output, titles, cwd, and task summaries stay opaque to Relay. Owners choose view, control, or full access for input and files.</p></section>
   <section><h3>Files, notifications, and recovery</h3><p>Browse remote files with full permission, receive system, Web Push, or Feishu alerts, and recover the correct conversation by session ID after a desktop restart.</p></section>
 </div>

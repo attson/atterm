@@ -55,7 +55,7 @@ type NewSessionReq struct {
 
 	// AIKind is set by the frontend after calling its own classifyAIKind()
 	// on the user-typed command. Allowed values match the keys of
-	// aiSniffers ("claude" | "codex" | "aider"). Empty disables AI behavior
+	// aiSniffers ("claude" | "codex" | "aider" | "agy"). Empty disables AI behavior
 	// (sniffer doesn't start, no resume metadata). Names here are kept in
 	// sync with internal/session/ClassifyCommand.
 	AIKind string `json:"ai_kind,omitempty"`

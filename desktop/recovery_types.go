@@ -66,11 +66,11 @@ type PaneSnapshot struct {
 	AI              *AIInfo  `json:"ai,omitempty"`
 }
 
-// AIInfo carries the externally observed AI-side session ID (claude/codex
+// AIInfo carries the externally observed AI-side session ID (claude/codex/agy
 // only). SessionID may be empty when sniffing timed out; aider always has
 // an empty SessionID because aider resumes by cwd, not by ID.
 type AIInfo struct {
-	Kind           string `json:"kind"` // claude | codex | aider
+	Kind           string `json:"kind"` // claude | codex | aider | agy
 	SessionID      string `json:"session_id,omitempty"`
 	CapturedAtUnix int64  `json:"captured_at_unix,omitempty"`
 }

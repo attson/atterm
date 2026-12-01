@@ -22,7 +22,6 @@ import TaskStateIcon from "./TaskStateIcon.vue";
 import LastOutputIndicator from "./LastOutputIndicator.vue";
 import { useI18n } from "../i18n/useI18n";
 import { shortenCwd } from "../lib/shortenCwd";
-import { formatLastOutput } from "../lib/lastOutput";
 import { titleOrCommand, rowTitle, taskStateLabel, sessionKindLabel, sessionKindTone, sshEndpoint } from "../lib/sessionLabel";
 import { useSessionLabelAppearance } from "../composables/useSessionLabelAppearance";
 
@@ -31,7 +30,6 @@ const props = withDefaults(defineProps<{
   showStateLabel?: boolean;
   home?: string;
   showClose?: boolean;
-  nowMs: number;
 }>(), {
   showStateLabel: false,
   home: "",
@@ -46,9 +44,6 @@ const { t } = useI18n();
 const labelAppearance = useSessionLabelAppearance();
 const cwd = computed(() => shortenCwd(props.session.cwd, props.home));
 const endpoint = computed(() => props.session.ssh_host_alias ? sshEndpoint(props.session) : "");
-const hasLastOutput = computed(() =>
-  formatLastOutput(props.session.last_output_at, props.session.task_state, props.nowMs) !== null,
-);
 const kind = computed(() => sessionKindLabel(props.session));
 const kindColor = computed(() => labelAppearance.colorFor(sessionKindTone(props.session)));
 
@@ -97,7 +92,6 @@ function stateLabel(state: string | undefined): string {
     <LastOutputIndicator
       :last-output-at="props.session.last_output_at"
       :task-state="props.session.task_state"
-      :now-ms="props.nowMs"
     />
   </span>
   <!-- The close × takes over the kind badge's slot while the row is pointed at

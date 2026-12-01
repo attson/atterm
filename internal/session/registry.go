@@ -3,6 +3,7 @@ package session
 import (
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -14,18 +15,27 @@ import (
 // lifetime of the registry entry.
 var ErrSessionOwnerMismatch = errors.New("session: owner mismatch on duplicate id")
 
+const registryActivityNotifyInterval = time.Second
+
 // Registry holds all live sessions, keyed by id.
 type Registry struct {
 	mu         sync.RWMutex
 	sessions   map[uuid.UUID]*Session
 	changeSubs map[*ChangeSubscriber]struct{}
+
+	activityMu             sync.Mutex
+	activityNotifyInterval time.Duration
+	lastActivityNotify     time.Time
+	activityNotifyTimer    *time.Timer
+	activityNotifyPending  bool
 }
 
 // NewRegistry creates an empty registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		sessions:   make(map[uuid.UUID]*Session),
-		changeSubs: make(map[*ChangeSubscriber]struct{}),
+		sessions:               make(map[uuid.UUID]*Session),
+		changeSubs:             make(map[*ChangeSubscriber]struct{}),
+		activityNotifyInterval: registryActivityNotifyInterval,
 	}
 }
 
@@ -81,6 +91,47 @@ func (r *Registry) NotifyChange() {
 		default:
 		}
 	}
+}
+
+// NotifyActivity tells list subscribers that one or more sessions have fresh
+// output. Unlike semantic changes, activity is merged across the whole
+// registry so many concurrent PTYs cannot each start an independent stream of
+// full-list snapshots. The first notification is immediate and the last one
+// inside the window is retained as a trailing notification.
+func (r *Registry) NotifyActivity() {
+	now := time.Now()
+	r.activityMu.Lock()
+	interval := r.activityNotifyInterval
+	if interval <= 0 {
+		interval = registryActivityNotifyInterval
+	}
+	if r.lastActivityNotify.IsZero() || now.Sub(r.lastActivityNotify) >= interval {
+		r.lastActivityNotify = now
+		r.activityNotifyPending = false
+		r.activityMu.Unlock()
+		r.NotifyChange()
+		return
+	}
+
+	r.activityNotifyPending = true
+	if r.activityNotifyTimer == nil {
+		delay := interval - now.Sub(r.lastActivityNotify)
+		r.activityNotifyTimer = time.AfterFunc(delay, r.flushActivityNotification)
+	}
+	r.activityMu.Unlock()
+}
+
+func (r *Registry) flushActivityNotification() {
+	r.activityMu.Lock()
+	r.activityNotifyTimer = nil
+	if !r.activityNotifyPending {
+		r.activityMu.Unlock()
+		return
+	}
+	r.activityNotifyPending = false
+	r.lastActivityNotify = time.Now()
+	r.activityMu.Unlock()
+	r.NotifyChange()
 }
 
 // Add registers a session. Three cases:

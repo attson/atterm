@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +35,59 @@ func TestRegistrySubscribeChangesIsNonBlockingForSlowSubscribers(t *testing.T) {
 		reg.NotifyChange()
 	}
 	requireRegistryChange(t, sub.C())
+}
+
+func TestRegistryActivityNotificationsAreGloballyCoalescedWithTrailingSignal(t *testing.T) {
+	reg := NewRegistry()
+	reg.activityNotifyInterval = 40 * time.Millisecond
+	sub := reg.SubscribeChanges()
+	defer sub.Close()
+
+	reg.NotifyActivity()
+	requireRegistryChange(t, sub.C())
+
+	reg.NotifyActivity()
+	reg.NotifyActivity()
+	select {
+	case <-sub.C():
+		t.Fatal("activity inside the global merge window notified immediately")
+	case <-time.After(10 * time.Millisecond):
+	}
+	requireRegistryChange(t, sub.C())
+
+	select {
+	case <-sub.C():
+		t.Fatal("coalesced activity produced more than one trailing notification")
+	case <-time.After(60 * time.Millisecond):
+	}
+}
+
+func TestRegistryConcurrentActivityKeepsOneTrailingSignal(t *testing.T) {
+	reg := NewRegistry()
+	reg.activityNotifyInterval = 250 * time.Millisecond
+	sub := reg.SubscribeChanges()
+	defer sub.Close()
+
+	start := make(chan struct{})
+	var callers sync.WaitGroup
+	callers.Add(64)
+	for i := 0; i < 64; i++ {
+		go func() {
+			defer callers.Done()
+			<-start
+			reg.NotifyActivity()
+		}()
+	}
+	close(start)
+	callers.Wait()
+
+	requireRegistryChange(t, sub.C())
+	requireRegistryChange(t, sub.C())
+	select {
+	case <-sub.C():
+		t.Fatal("concurrent activity produced more than one trailing notification")
+	case <-time.After(300 * time.Millisecond):
+	}
 }
 
 func requireRegistryChange(t *testing.T, ch <-chan struct{}) {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import TaskRowInner from "./TaskRowInner.vue";
 import source from "./TaskRowInner.vue?raw";
@@ -8,8 +8,14 @@ import { __resetForTests, useSessionLabelAppearance } from "../composables/useSe
 const NOW = 1_800_000_000_000;
 
 beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
   localStorage.clear();
   __resetForTests();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 function mk(over: Partial<RemoteSession>): RemoteSession {
@@ -26,7 +32,7 @@ function mk(over: Partial<RemoteSession>): RemoteSession {
 }
 
 function factory(session: Partial<RemoteSession>, showClose = false) {
-  return mount(TaskRowInner, { props: { session: mk(session), showClose, nowMs: NOW } });
+  return mount(TaskRowInner, { props: { session: mk(session), showClose } });
 }
 
 describe("TaskRowInner right-hand affordances", () => {

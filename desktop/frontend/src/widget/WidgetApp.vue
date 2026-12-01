@@ -418,7 +418,6 @@ onUnmounted(() => {
             <LastOutputIndicator
               :last-output-at="row.lastOutputAt"
               :task-state="row.taskState"
-              :now-ms="nowMs"
             />
           </span>
         </button>

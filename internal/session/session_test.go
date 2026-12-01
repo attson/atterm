@@ -16,7 +16,7 @@ import (
 func TestPushOutThrottlesListActivityNotifications(t *testing.T) {
 	s := New(uuid.New(), proto.SessionInfo{TaskState: proto.TaskStateRunning})
 	var notifications atomic.Int32
-	s.SetMetaChangedHook(func() { notifications.Add(1) })
+	s.SetActivityChangedHook(func() { notifications.Add(1) })
 
 	s.PushOut(1, []byte("first output\n"))
 	if got := notifications.Load(); got != 1 {
@@ -93,6 +93,32 @@ func TestResizeRepaintPreservesLastOutputActivity(t *testing.T) {
 	}
 	if got := notifications.Load(); got != 0 {
 		t.Fatalf("list activity notifications after resize repaint = %d; want 0", got)
+	}
+}
+
+func TestSilenceWaitingTinyRedrawPreservesLastOutputActivity(t *testing.T) {
+	t.Setenv("ATTERM_TASK_SILENCE_RESTORE_BYTES", "32")
+	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
+	lastOutputAt := time.Now().Add(-3 * time.Hour).Unix()
+	s.mu.Lock()
+	s.meta.TaskState = proto.TaskStateWaitingInput
+	s.meta.LastOutputAt = lastOutputAt
+	s.waitingFromSilence = true
+	s.mu.Unlock()
+	var notifications atomic.Int32
+	s.SetMetaChangedHook(func() { notifications.Add(1) })
+
+	s.PushOut(1, []byte("blink"))
+
+	info := s.Info()
+	if info.LastOutputAt != lastOutputAt {
+		t.Fatalf("LastOutputAt after tiny waiting redraw = %d; want %d", info.LastOutputAt, lastOutputAt)
+	}
+	if info.TaskState != proto.TaskStateWaitingInput {
+		t.Fatalf("TaskState after tiny waiting redraw = %q; want waiting_input", info.TaskState)
+	}
+	if got := notifications.Load(); got != 0 {
+		t.Fatalf("list notifications after tiny waiting redraw = %d; want 0", got)
 	}
 }
 

@@ -92,4 +92,31 @@ describe("mergeLocalSessions", () => {
     expect(r.localList.map((s) => s.id)).toEqual(["A"]);
     expect([...r.pending]).toEqual([]);
   });
+
+  it("reuses existing objects when the complete session content is unchanged", () => {
+    const currentA = info("A");
+    const currentB = info("B");
+    const r = mergeLocalSessions(
+      [info("A"), info("B")],
+      [currentA, currentB],
+      new Set(),
+    );
+
+    expect(r.localList[0]).toBe(currentA);
+    expect(r.localList[1]).toBe(currentB);
+  });
+
+  it("replaces only the session whose content changed", () => {
+    const currentA = info("A");
+    const currentB = info("B");
+    const changedB = info("B", "/changed");
+    const r = mergeLocalSessions(
+      [info("A"), changedB],
+      [currentA, currentB],
+      new Set(),
+    );
+
+    expect(r.localList[0]).toBe(currentA);
+    expect(r.localList[1]).toBe(changedB);
+  });
 });

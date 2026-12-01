@@ -5,6 +5,26 @@ export interface MergeLocalSessionsResult {
   pending: Set<string>;
 }
 
+function sameJSONValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((value, index) => sameJSONValue(value, b[index]));
+  }
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    return false;
+  }
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const aKeys = Object.keys(aRecord);
+  const bKeys = Object.keys(bRecord);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((key) =>
+    Object.prototype.hasOwnProperty.call(bRecord, key)
+    && sameJSONValue(aRecord[key], bRecord[key]),
+  );
+}
+
 // mergeLocalSessions reconciles a freshly-arrived LIST_RESP push from Go with
 // the frontend's optimistic seeds (sessions we spawned and haven't yet seen
 // echoed in a Go push). Without this:
@@ -33,6 +53,11 @@ export function mergeLocalSessions(
   pending: Set<string>,
 ): MergeLocalSessionsResult {
   const arrivedIds = new Set(arrived.map((s) => s.id));
+  const currentById = new Map(currentLocal.map((session) => [session.id, session]));
+  const reconciled = arrived.map((session) => {
+    const current = currentById.get(session.id);
+    return current && sameJSONValue(current, session) ? current : session;
+  });
   const nextPending = new Set<string>();
   const preserved: SessionInfo[] = [];
   for (const id of pending) {
@@ -43,7 +68,7 @@ export function mergeLocalSessions(
     preserved.push(seeded);
   }
   return {
-    localList: [...arrived, ...preserved],
+    localList: [...reconciled, ...preserved],
     pending: nextPending,
   };
 }

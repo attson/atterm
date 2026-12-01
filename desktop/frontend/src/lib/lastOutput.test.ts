@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatLastOutput } from "./lastOutput";
+import { formatLastOutput, nextLastOutputUpdateDelay } from "./lastOutput";
 
 const NOW = 1_800_000_000_000;
 const at = (elapsedMs: number) => (NOW - elapsedMs) / 1000;
@@ -44,5 +44,21 @@ describe("formatLastOutput", () => {
     [12 * 24 * 60 * 60_000, "12d"],
   ])("formats %dms as %s", (elapsedMs, text) => {
     expect(formatLastOutput(at(elapsedMs), "idle", NOW)?.text).toBe(text);
+  });
+});
+
+describe("nextLastOutputUpdateDelay", () => {
+  it.each([
+    [59_000, 1_000],
+    [90_000, 30_000],
+    [90 * 60_000, 30 * 60_000],
+    [36 * 60 * 60_000, 12 * 60 * 60_000],
+  ])("at %dms elapsed wakes in %dms", (elapsedMs, delayMs) => {
+    expect(nextLastOutputUpdateDelay(at(elapsedMs), "idle", NOW)).toBe(delayMs);
+  });
+
+  it("does not schedule updates for live or missing activity", () => {
+    expect(nextLastOutputUpdateDelay(at(1_000), "running", NOW)).toBeNull();
+    expect(nextLastOutputUpdateDelay(undefined, "idle", NOW)).toBeNull();
   });
 });

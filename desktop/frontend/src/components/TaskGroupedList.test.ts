@@ -58,6 +58,10 @@ function mountList(props: Record<string, unknown>) {
 }
 
 describe("TaskGroupedList", () => {
+  test("does not drive all rows from a shared interval clock", () => {
+    expect(source).not.toContain("setInterval");
+  });
+
   test("renders a row per session under host header", () => {
     const byHost = {
       h: [

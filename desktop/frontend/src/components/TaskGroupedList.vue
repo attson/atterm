@@ -167,20 +167,11 @@ function toggleGroupCollapsed(key: string) {
   collapsedGroups.value = next;
 }
 const home = ref("");
-const nowMs = ref(Date.now());
-let clockTimer: number | null = null;
 
 onMounted(async () => {
-  clockTimer = window.setInterval(() => {
-    nowMs.value = Date.now();
-  }, 1000);
   try {
     home.value = await getUserHomeDir();
   } catch { /* leave empty — helper still truncates */ }
-});
-
-onBeforeUnmount(() => {
-  if (clockTimer !== null) window.clearInterval(clockTimer);
 });
 
 // Sentinel collapse key for the virtual pinned group — safe against
@@ -536,7 +527,6 @@ function stateLabel(state: string | undefined): string {
             :show-state-label="showStateLabel"
             :home="home"
             :show-close="openSessionIdSet.has(s.session_id)"
-            :now-ms="nowMs"
             @close="emit('close', s)"
           />
         </button>
@@ -619,7 +609,6 @@ function stateLabel(state: string | undefined): string {
           :show-state-label="showStateLabel"
           :home="home"
           :show-close="openSessionIdSet.has(s.session_id)"
-          :now-ms="nowMs"
           @close="emit('close', s)"
         />
       </button>
@@ -701,7 +690,6 @@ function stateLabel(state: string | undefined): string {
             <LastOutputIndicator
               :last-output-at="s.last_output_at"
               :task-state="s.task_state"
-              :now-ms="nowMs"
             />
           </span>
           <button

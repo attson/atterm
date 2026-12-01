@@ -682,7 +682,9 @@ desktop/frontend/src/
 │   ├── TaskGroupedList.vue 虚拟 📌 pinned 分组渲染 + 折叠组（既有
 │                          `useCollapsedGroups` 模式）+ `matchesSession`
 │                          搜索过滤（含完成折叠一并过滤）+ 空态提示
-│                          `[data-test="search-empty"]`
+│                          `[data-test="search-empty"]`；相对活动时间由各行
+│                          `LastOutputIndicator` 按分钟/小时/天文案边界调度，
+│                          不用列表级秒钟驱动全部行重算
 │   └── SessionRowMenu.vue 右键会话行菜单：fixed-positioned popover，
 │                          Esc/focusout/空白点自关，viewport 溢出翻转
 ├── composables/
@@ -835,6 +837,12 @@ Capacitor 不维护第二套 `MobileApp` / `MobileTerminal` / `MobileSettings`�
 `site/` 是发布到 GitHub Pages（<https://attson.github.io/atterm/>）的 VitePress 站点：既是面向用户的文档站（`docs/guide/*`），也在首页嵌入**真实**的 `desktop/frontend/src/App.vue` 作为交互 demo。demo 复用桌面前端 + `web/src/shared` 源码（Vite alias 接入，**零侵入**），所有后端由 mock 层实现（Platform / WebSocket 帧 / 文件系统三处拦截），访客无需本地 relay 即可体验会话切换、终端回放、交互输入、文件浏览。demo 是生产系统之外的展示层，与 relay/desktop 运行态完全隔离。完整设计见 [site.md](./site.md)。
 
 ## 跨进程时序细节
+
+本地 `/client-sessions` 仍推送完整 `LIST_RESP` 快照，但纯 OUT 活动在 registry
+边界跨 session 全局合并：首个活动立即通知，同一 1 秒窗口保留一次 trailing 通知；
+新增/删除、任务状态、命令、标题、cwd、unread 等语义变化不等待该窗口。前端收到
+完整快照后按 `session_id` 比较完整 `SessionInfo`，内容未变的行复用原对象，只有真实
+变化的行替换对象。该本地列表路径不依赖 uplink 状态。
 
 ANNOUNCE 全量快照：每次发都覆盖 relay 的 mirror manifest，无 diff 协议。心跳 30s + 事件驱动；仅 `LastOutputAt` 变化的本地列表刷新合并到下一次 30s 心跳，避免 3s UI freshness 通知升级成全量远程 manifest。relay 端连接断开时清空该 host 全部 mirror sessions（registry.Remove → broadcast CLOSE 给当前 attachers）。mirror 的 task state 以 host 的 ANNOUNCE/META 为权威，不在 relay 上重复运行 silence heuristic。
 

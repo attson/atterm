@@ -6,6 +6,28 @@ export interface LastOutputDisplay {
   title: string;
 }
 
+export function nextLastOutputUpdateDelay(
+  lastOutputAt: number | undefined,
+  taskState: TaskState | string | undefined,
+  nowMs: number,
+): number | null {
+  if (!lastOutputAt || !Number.isFinite(lastOutputAt) || lastOutputAt <= 0 || taskState === "running") {
+    return null;
+  }
+
+  const elapsedMs = Math.max(0, nowMs - lastOutputAt * 1000);
+  let stepMs: number;
+  if (elapsedMs < 60_000) stepMs = 60_000;
+  else if (elapsedMs < 60 * 60_000) stepMs = 60_000;
+  else if (elapsedMs < 24 * 60 * 60_000) stepMs = 60 * 60_000;
+  else stepMs = 24 * 60 * 60_000;
+
+  const nextElapsedMs = elapsedMs < stepMs
+    ? stepMs
+    : (Math.floor(elapsedMs / stepMs) + 1) * stepMs;
+  return Math.max(1, Math.ceil(lastOutputAt * 1000 + nextElapsedMs - nowMs));
+}
+
 /**
  * Formats the wire's unix-seconds last_output_at for compact session rows.
  * Keep every threshold here so the sidebar and desk widget cannot drift.

@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
+import type { FileLocation } from "../../lib/fileLocation";
 
 /**
  * Bridges a "reveal this path in the file explorer" request from the terminal
@@ -8,18 +9,18 @@ import { ref } from "vue";
  * FileExplorer consumes the pending path once mounted.
  */
 export const useFileRevealStore = defineStore("fileReveal", () => {
-  const pending = ref<string | null>(null);
+  const pending = ref<FileLocation | null>(null);
   const requestSeq = ref(0);
-  function request(path: string) {
+  function request(target: string | FileLocation) {
     requestSeq.value++;
-    pending.value = path;
+    pending.value = typeof target === "string" ? { path: target } : { ...target };
     return requestSeq.value;
   }
-  function consume(expectedSeq = requestSeq.value): string | null {
+  function consume(expectedSeq = requestSeq.value): FileLocation | null {
     if (expectedSeq !== requestSeq.value) return null;
-    const p = pending.value;
+    const target = pending.value;
     pending.value = null;
-    return p;
+    return target;
   }
   return { pending, requestSeq, request, consume };
 });

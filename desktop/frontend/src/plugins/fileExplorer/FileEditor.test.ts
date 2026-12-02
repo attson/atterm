@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
+import { defineComponent } from "vue";
 import FileEditor from "./FileEditor.vue";
 import { __setPlatformForTests } from "../../platform";
 import { createFakePlatform } from "../../platform/__tests__/_fakePlatform";
@@ -64,6 +65,28 @@ describe("FileEditor (dispatcher)", () => {
     const w = mountFE("/x/main.go", { size: 500, isBinary: false });
     await flushPromises();
     expect(w.find('[data-test="kind-code"]').exists()).toBe(true);
+  });
+
+  it("forwards file navigation to CodeEditor", async () => {
+    const path = "/x/main.go";
+    const navigation = { requestId: 7, path, line: 12, column: 4 };
+    (platform.pluginHost!.fs.fileMeta as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      path, size: 500, modTime: 1, isBinary: false,
+    });
+    const CodeEditorStub = defineComponent({
+      name: "CodeEditor",
+      props: ["navigation"],
+      template: '<div data-test="kind-code" />',
+    });
+    const w = mount(FileEditor, {
+      props: {
+        fs, path, showLineNumbers: false, theme: "dimmed", viewMode: "code", navigation,
+      },
+      global: { stubs: { CodeEditor: CodeEditorStub } },
+    });
+    await flushPromises();
+
+    expect(w.getComponent(CodeEditorStub).props("navigation")).toEqual(navigation);
   });
 
   it("forwards the editor line-number toggle to its configuration owner", async () => {

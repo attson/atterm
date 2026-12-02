@@ -1,7 +1,7 @@
 # 组件样式规范
 
 > **Audience**: 改 atterm 前端 UI 的工程师
-> **Last updated**: 2026-11-30
+> **Last updated**: 2026-12-02
 > **Status**: stable
 > **See also**: [conventions.md](./conventions.md) · [protocol.md](./protocol.md) · [session-bar-pin-design](../superpowers/specs/2026-07-20-session-bar-pin-design.md) · [sidebar-search-design](../superpowers/specs/2026-07-24-sidebar-search-design.md)
 
@@ -721,8 +721,15 @@ POSIX 路径；新增 scheme 或 Windows 路径需要单独设计安全与打开
   bridge、cwd/root 和 FileTree 都就绪。每次点击都分配新的请求版本（包括重复点击同一路径），
   旧请求或旧 bridge/root/tree 的异步结果不得消费当前请求；当前请求定位失败时清除请求并显示
   明确的打开失败提示。
+- POSIX 路径和 `file://` 目标支持 1-based `path:line` / `path:line:column` 后缀；HTTP(S)
+  端口、query 和 fragment 不参与该解析。可见链接与“复制链接”保留完整文本，文件 IO 和
+  “在系统文件管理器中显示”只接收剥离位置后的纯路径，行列位置通过带请求版本的一次性
+  reveal 对象下传，不能把后缀当作文件名。
+- 带位置的 Markdown/SVG 等双视图文件必须切到源码视图。CodeMirror 在目标文件加载完成后
+  独占行列到 offset 的换算、滚动与聚焦；超出范围的行定位最后一行，超出范围的列定位行尾。
+  同一文件的新请求版本必须重新定位，手动切文件或标签时清除旧导航，避免陈旧位置覆盖用户操作。
 - 回归测试至少覆盖软换行、Markdown 硬行与软行混合、并排列、防误拼、宽字符 cell 范围、
-  OSC 8 重叠/纯标签，以及打开失败不影响终端输入和选择。
+  `path:line[:column]` 跨软换行、OSC 8 重叠/纯标签，以及打开失败不影响终端输入和选择。
 
 ## 移动端设置页
 

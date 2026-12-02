@@ -32,6 +32,7 @@ import { usePlatform } from "../../platform";
 import { copyTextToClipboard } from "../../lib/terminalCopy";
 import { clampContextMenuPosition } from "../../lib/terminalContextMenu";
 import { errText, logWarn } from "../../lib/log";
+import type { FileNavigation } from "../../lib/fileLocation";
 
 const { t } = useI18n();
 const platform = usePlatform();
@@ -45,7 +46,8 @@ const props = withDefaults(defineProps<{
   readOnly?: boolean;
   theme: "dimmed" | "light";
   showToast?: (message: string) => void;
-}>(), { readOnly: false, showToast: undefined });
+  navigation?: FileNavigation | null;
+}>(), { readOnly: false, showToast: undefined, navigation: null });
 
 const emit = defineEmits<{
   (e: "dirty-change", dirty: boolean): void;
@@ -152,6 +154,19 @@ function updateCursor(next: EditorView) {
   const pos = next.state.selection.main.head;
   const line = next.state.doc.lineAt(pos);
   cursor.value = { line: line.number, column: pos - line.from + 1 };
+}
+
+function applyNavigation(navigation: FileNavigation | null | undefined) {
+  if (!view || !navigation || navigation.path !== props.path) return;
+  const lineNumber = Math.max(1, Math.min(navigation.line, view.state.doc.lines));
+  const line = view.state.doc.line(lineNumber);
+  const column = Math.max(1, navigation.column ?? 1);
+  const pos = Math.min(line.to, line.from + column - 1);
+  view.dispatch({
+    selection: { anchor: pos },
+    effects: EditorView.scrollIntoView(pos, { y: "center" }),
+  });
+  view.focus();
 }
 
 function closeContextMenu() {
@@ -335,6 +350,7 @@ async function load() {
     updateCursor(nextView);
     saveState.value = "idle";
     state.value = "ok";
+    applyNavigation(props.navigation);
   } catch (err) {
     if (!isCurrent(fs, path, readOnly, theme, request)) return;
     state.value = "error";
@@ -416,6 +432,16 @@ watch(
 watch(() => props.showLineNumbers, (show) => {
   view?.dispatch({ effects: lineNumbersCompartment.reconfigure(show ? lineNumbers() : []) });
 });
+
+watch(
+  () => [
+    props.navigation?.requestId,
+    props.navigation?.path,
+    props.navigation?.line,
+    props.navigation?.column,
+  ],
+  () => applyNavigation(props.navigation),
+);
 
 watch(() => props.fs, (fs) => subscribeToDirChanges(fs));
 

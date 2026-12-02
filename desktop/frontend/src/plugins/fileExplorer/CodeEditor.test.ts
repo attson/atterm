@@ -105,6 +105,43 @@ describe("CodeEditor", () => {
     expect(w.text()).not.toContain("Binary file");
   });
 
+  it("navigates to a requested line and column after load and on repeated requests", async () => {
+    const path = "/code/main.txt";
+    const text = "one\ntwo\nthree\nfour";
+    (platform.pluginHost!.fs.fileMeta as ReturnType<typeof vi.fn>).mockResolvedValue({
+      path, size: text.length, modTime: 1, isBinary: false,
+    });
+    (platform.pluginHost!.fs.readFile as ReturnType<typeof vi.fn>).mockResolvedValue({
+      path, data: btoa(text), isBinary: false, truncatedAt: 0,
+    });
+    const w = mount(CodeEditor, {
+      attachTo: document.body,
+      props: {
+        fs,
+        path,
+        showLineNumbers: false,
+        theme: "dimmed",
+        navigation: { requestId: 1, path, line: 3, column: 2 },
+      },
+    });
+    const editor = w.vm as unknown as {
+      testSelection: () => { from: number; to: number };
+    };
+    try {
+      await vi.waitFor(() => {
+        expect(editor.testSelection()).toEqual({ from: 9, to: 9 });
+      });
+      expect(document.activeElement).toBe(w.get(".cm-content").element);
+
+      await w.setProps({ navigation: { requestId: 2, path, line: 99, column: 99 } });
+      await flushPromises();
+
+      expect(editor.testSelection()).toEqual({ from: text.length, to: text.length });
+    } finally {
+      w.unmount();
+    }
+  });
+
   it("ignores a delayed fileMeta result for the previous path", async () => {
     let resolveOld!: (value: { path: string; size: number; modTime: number; isBinary: boolean }) => void;
     (platform.pluginHost!.fs.fileMeta as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {

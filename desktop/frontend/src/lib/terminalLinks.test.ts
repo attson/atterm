@@ -9,6 +9,7 @@ import {
   normalizeLinkMatch,
   normalizeForOpen,
   isPathWithinRoot,
+  resolveFileLocationForReveal,
   resolvePathForReveal,
   type BufferLineLike,
   type LinkMatch,
@@ -298,6 +299,19 @@ describe("normalizeLinkMatch", () => {
 });
 
 describe("resolvePathForReveal", () => {
+  it("separates a source line from the absolute path used for reveal", () => {
+    const target = "/home/attson/project/docs/intent.md:12";
+    const match: LinkMatch = { start: 0, end: target.length, text: target, kind: "path" };
+
+    expect(resolveFileLocationForReveal(match, "/home/attson", "/work/atterm")).toEqual({
+      path: "/home/attson/project/docs/intent.md",
+      line: 12,
+    });
+    expect(resolvePathForReveal(match, "/home/attson", "/work/atterm")).toBe(
+      "/home/attson/project/docs/intent.md",
+    );
+  });
+
   it("resolves relative paths against the session cwd", () => {
     const relative: LinkMatch = {
       start: 0,
@@ -308,6 +322,22 @@ describe("resolvePathForReveal", () => {
     expect(resolvePathForReveal(relative, "/Users/me", "/work/atterm")).toBe(
       "/work/atterm/desktop/frontend/src/lib/terminalLinks.ts",
     );
+  });
+
+  it("resolves a relative file location against the session cwd", () => {
+    const text = "src/main.ts:20:8";
+    const relative: LinkMatch = {
+      start: 0,
+      end: text.length,
+      text,
+      kind: "path",
+    };
+
+    expect(resolveFileLocationForReveal(relative, "/Users/me", "/work/atterm")).toEqual({
+      path: "/work/atterm/src/main.ts",
+      line: 20,
+      column: 8,
+    });
   });
 
   it("normalizes dot segments without escaping above root", () => {
@@ -564,6 +594,24 @@ describe("linkSegmentsAtBufferRow", () => {
     expect(linkSegmentsAtBufferRow(buffer, 1, cols, 50).map((s) => s.match.text)).toEqual([
       "http://ex.com/aaaaabbb/ccc",
     ]);
+  });
+
+  it("keeps a file line and column suffix across an xterm soft wrap", () => {
+    const cols = 20;
+    const buffer = fakeBuffer(
+      [
+        { text: "desktop/frontend/sr", wrapped: false },
+        { text: "c/App.vue:42:7", wrapped: true },
+      ],
+      cols,
+    );
+    const expected = "desktop/frontend/src/App.vue:42:7";
+
+    for (const row of [0, 1]) {
+      expect(linkSegmentsAtBufferRow(buffer, row, cols, 50).map((s) => s.match.text)).toEqual([
+        expected,
+      ]);
+    }
   });
 
   it("reconstructs each Markdown table URL when its continuation carries a wrap flag", () => {

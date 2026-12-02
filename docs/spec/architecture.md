@@ -894,6 +894,12 @@ Windows helper 分成原用户父进程与提权 worker：父进程用
 JSON 损坏时，`configStore` 记录 load error，启动通过 `StartupError` 呈现，并拒绝所有
 后续写入，避免空配置覆盖仍可人工恢复的原文件。
 
+为定位升级边界的配置覆盖，桌面进程在 INFO `config` 日志中记录启动时读到的顶层 JSON
+字段名，并为每次 `configStore.Set` 记录直接调用来源、快照/当前/下一 revision、是否为
+陈旧快照、发生变化的顶层字段名及写盘结果。诊断只记录字段名和错误类型，不记录 URL、
+token、密码、account key 或其他配置值；`stale=true` 当前只用于取证，不拒绝、合并或
+回滚写入。
+
 release CI：
 
 ```

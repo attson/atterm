@@ -97,6 +97,79 @@ func TestConfigStore_MissingFileRemainsWritableFirstRun(t *testing.T) {
 	}
 }
 
+func TestConfigStore_LogsStaleSnapshotOverwriteWithoutValues(t *testing.T) {
+	isolateConfigDir(t)
+	logs := captureLogSink(t)
+	const secretToken = "atk_must_never_appear_in_config_logs"
+	store := &configStore{cfg: appConfig{
+		RelayURL:          "wss://relay-before.example",
+		RelaySessionToken: secretToken,
+	}}
+
+	stale := store.Get()
+	fresh := store.Get()
+	fresh.RelayURL = "wss://relay-after.example"
+	if err := store.Set(fresh); err != nil {
+		t.Fatalf("Set fresh snapshot: %v", err)
+	}
+
+	stale.PinnedSessionIDs = []string{"session-1"}
+	if err := store.Set(stale); err != nil {
+		t.Fatalf("Set stale snapshot: %v", err)
+	}
+
+	got := logs.String()
+	for _, want := range []string{
+		"INFO  [config] write",
+		"source=config_test.go:",
+		"base_rev=0",
+		"current_rev=1",
+		"next_rev=2",
+		"stale=true",
+		"fields=pinned_session_ids,relay_url",
+		"result=ok",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("config log missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, secretToken) || strings.Contains(got, "relay-before") || strings.Contains(got, "relay-after") {
+		t.Fatalf("config log leaked a field value:\n%s", got)
+	}
+}
+
+func TestConfigStore_LogsLoadedFieldNamesWithoutValues(t *testing.T) {
+	isolateConfigDir(t)
+	path := configPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const secretToken = "atk_loaded_value_must_stay_secret"
+	raw := `{"relay_url":"wss://loaded.example","relay_session_token":"` + secretToken + `","relay_paused":true}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := loadConfig()
+	logs := captureLogSink(t)
+	store.LogLoad()
+
+	got := logs.String()
+	for _, want := range []string{
+		"INFO  [config] load",
+		"state=loaded",
+		"fields=relay_paused,relay_session_token,relay_url",
+		"result=ok",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("config load log missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, secretToken) || strings.Contains(got, "loaded.example") {
+		t.Fatalf("config load log leaked a field value:\n%s", got)
+	}
+}
+
 func TestConfigStore_ReadFailureRefusesWrites(t *testing.T) {
 	isolateConfigDir(t)
 	path := configPath()

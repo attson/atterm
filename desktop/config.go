@@ -7,7 +7,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
@@ -47,6 +49,10 @@ type prefsMetaEntry struct {
 // appConfig is what we persist to ~/.config/atterm/config.json.
 // Empty fields mean "not configured" — RelayURL == "" disables uplink entirely.
 type appConfig struct {
+	// snapshotRevision identifies the configStore revision returned by Get.
+	// It is process-local diagnostic metadata and is never serialized.
+	snapshotRevision uint64
+
 	RelayURL          string `json:"relay_url,omitempty"`
 	RelaySessionToken string `json:"relay_session_token,omitempty"`
 	// RelaySessionExpiresAt is the Unix-seconds expiry of the RelaySessionToken
@@ -697,9 +703,12 @@ func migrateShortcutBindings(c *appConfig) bool {
 
 // configStore is a thin lock-protected wrapper around appConfig with disk I/O.
 type configStore struct {
-	mu      sync.Mutex
-	cfg     appConfig
-	loadErr error
+	mu           sync.Mutex
+	cfg          appConfig
+	loadErr      error
+	loadState    string
+	loadedFields []string
+	revision     uint64
 	// onCommit, when set, runs after every Set — outside the lock. It exists
 	// because some state *outside* the config has to follow the config: a
 	// running port-forward tunnel whose rule was just deleted (see
@@ -720,15 +729,21 @@ func (s *configStore) setOnCommit(fn func(appConfig)) {
 }
 
 func loadConfig() *configStore {
-	s := &configStore{}
+	s := &configStore{loadState: "missing"}
 	p := configPath()
 	if p == "" {
+		s.loadState = "unavailable"
 		s.loadErr = errors.New("user config dir unavailable")
 	} else if data, err := os.ReadFile(p); err == nil {
 		if err := json.Unmarshal(data, &s.cfg); err != nil {
+			s.loadState = "invalid"
 			s.loadErr = fmt.Errorf("parse %s: %w", p, err)
+		} else {
+			s.loadState = "loaded"
+			s.loadedFields = jsonTopLevelFields(data)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
+		s.loadState = "unreadable"
 		s.loadErr = fmt.Errorf("read %s: %w", p, err)
 	}
 	// applyDefaults MUST run on every path, including "no config file yet".
@@ -751,6 +766,42 @@ func (s *configStore) LoadError() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.loadErr
+}
+
+// LogLoad records the on-disk shape observed by loadConfig after the desktop
+// logging sink is ready. Only top-level JSON field names are emitted; config
+// values never cross this diagnostic boundary.
+func (s *configStore) LogLoad() {
+	s.mu.Lock()
+	state := s.loadState
+	fields := append([]string(nil), s.loadedFields...)
+	err := s.loadErr
+	s.mu.Unlock()
+	if state == "" {
+		state = "memory"
+	}
+	fieldList := strings.Join(fields, ",")
+	if fieldList == "" {
+		fieldList = "-"
+	}
+	if err != nil {
+		logWarn("config", "load state=%s fields=%s result=error error_type=%T", state, fieldList, err)
+		return
+	}
+	logInfo("config", "load state=%s fields=%s result=ok", state, fieldList)
+}
+
+func jsonTopLevelFields(data []byte) []string {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil {
+		return nil
+	}
+	fields := make([]string, 0, len(object))
+	for field := range object {
+		fields = append(fields, field)
+	}
+	sort.Strings(fields)
+	return fields
 }
 
 // detachMaps returns a copy of c whose reference-backed fields are freshly
@@ -802,7 +853,9 @@ func detachMaps(c appConfig) appConfig {
 func (s *configStore) Get() appConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return detachMaps(s.cfg)
+	c := detachMaps(s.cfg)
+	c.snapshotRevision = s.revision
+	return c
 }
 
 // Set replaces the config and persists it to disk atomically (write-temp-rename).
@@ -815,7 +868,20 @@ func (s *configStore) Get() appConfig {
 // replaced by then, so every reader is looking at the new value regardless,
 // and an observer that skipped it would be out of step with what the UI shows.
 func (s *configStore) Set(c appConfig) error {
-	err := s.write(c)
+	event, err := s.write(c)
+	fields := strings.Join(event.fields, ",")
+	if fields == "" {
+		fields = "-"
+	}
+	if err != nil {
+		logWarn("config", "write source=%s base_rev=%d current_rev=%d next_rev=%d stale=%t fields=%s result=error error_type=%T",
+			event.source, event.baseRevision, event.currentRevision, event.nextRevision,
+			event.baseRevision != event.currentRevision, fields, err)
+	} else {
+		logInfo("config", "write source=%s base_rev=%d current_rev=%d next_rev=%d stale=%t fields=%s result=ok",
+			event.source, event.baseRevision, event.currentRevision, event.nextRevision,
+			event.baseRevision != event.currentRevision, fields)
+	}
 	// Read the observer and the *current* config together, so two racing Sets
 	// both observe the winner rather than each observing its own snapshot.
 	s.mu.Lock()
@@ -827,30 +893,88 @@ func (s *configStore) Set(c appConfig) error {
 	return err
 }
 
-func (s *configStore) write(c appConfig) error {
+type configWriteEvent struct {
+	source          string
+	baseRevision    uint64
+	currentRevision uint64
+	nextRevision    uint64
+	fields          []string
+}
+
+func (s *configStore) write(c appConfig) (configWriteEvent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.loadErr != nil {
-		return fmt.Errorf("refusing to overwrite config after load failure: %w", s.loadErr)
+	event := configWriteEvent{
+		source:          configWriteSource(),
+		baseRevision:    c.snapshotRevision,
+		currentRevision: s.revision,
+		nextRevision:    s.revision,
+		fields:          changedConfigFields(s.cfg, c),
 	}
+	if s.loadErr != nil {
+		return event, fmt.Errorf("refusing to overwrite config after load failure: %w", s.loadErr)
+	}
+	s.revision++
+	event.nextRevision = s.revision
+	c.snapshotRevision = s.revision
 	s.cfg = detachMaps(c)
 	p := configPath()
 	if p == "" {
-		return errors.New("user config dir unavailable")
+		return event, errors.New("user config dir unavailable")
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
+		return event, err
 	}
 	// Marshal the detached copy, not the caller's struct: serializing the
 	// caller's maps here would read them outside their owner's control and
 	// reintroduce the very race this detaching exists to remove.
 	data, err := json.MarshalIndent(s.cfg, "", "  ")
 	if err != nil {
-		return err
+		return event, err
 	}
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
+		return event, err
 	}
-	return os.Rename(tmp, p)
+	return event, os.Rename(tmp, p)
+}
+
+func changedConfigFields(before, after appConfig) []string {
+	t := reflect.TypeOf(before)
+	bv := reflect.ValueOf(before)
+	av := reflect.ValueOf(after)
+	fields := make([]string, 0)
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		name := strings.Split(field.Tag.Get("json"), ",")[0]
+		if name == "" || name == "-" {
+			continue
+		}
+		if !reflect.DeepEqual(bv.Field(i).Interface(), av.Field(i).Interface()) {
+			fields = append(fields, name)
+		}
+	}
+	sort.Strings(fields)
+	return fields
+}
+
+func configWriteSource() string {
+	pc, file, line, ok := runtime.Caller(3)
+	if !ok {
+		return "unknown"
+	}
+	name := "unknown"
+	if fn := runtime.FuncForPC(pc); fn != nil {
+		name = fn.Name()
+		if idx := strings.LastIndex(name, "/"); idx >= 0 {
+			name = name[idx+1:]
+		}
+		if idx := strings.LastIndex(name, "."); idx >= 0 {
+			name = name[idx+1:]
+		}
+	}
+	return fmt.Sprintf("%s:%d:%s", filepath.Base(file), line, name)
 }

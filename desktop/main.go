@@ -62,6 +62,7 @@ func main() {
 		return
 	}
 	defer logger.Close()
+	cfgStore.LogLoad()
 
 	app := NewApp(cfgStore, logger)
 

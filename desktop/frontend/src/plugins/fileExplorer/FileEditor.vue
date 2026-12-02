@@ -9,6 +9,7 @@ import MarkdownPreview from "./MarkdownPreview.vue";
 import BinaryBanner from "./BinaryBanner.vue";
 import type { FileSystemBridge } from "./fsBridge";
 import { useI18n } from "../../i18n/useI18n";
+import type { FileNavigation } from "../../lib/fileLocation";
 
 const props = withDefaults(defineProps<{
   fs: FileSystemBridge;
@@ -17,11 +18,12 @@ const props = withDefaults(defineProps<{
   readOnly?: boolean;
   theme: "dimmed" | "light";
   showToast?: (message: string) => void;
+  navigation?: FileNavigation | null;
   /** Dual-mode toggle for kinds with both source and rendered views
    *  (SVG: code↔image; markdown: code↔rendered HTML). Ignored for
    *  single-view kinds. */
   viewMode: "code" | "render";
-}>(), { readOnly: false });
+}>(), { readOnly: false, navigation: null });
 
 const emit = defineEmits<{
   (e: "dirty-change", dirty: boolean): void;
@@ -87,6 +89,7 @@ onBeforeUnmount(() => {
         :read-only="readOnly"
         :theme="theme"
         :show-toast="showToast"
+        :navigation="navigation"
         @dirty-change="(v: boolean) => emit('dirty-change', v)"
         @toggle-show-line-numbers="(v: boolean) => emit('toggle-show-line-numbers', v)"
       />

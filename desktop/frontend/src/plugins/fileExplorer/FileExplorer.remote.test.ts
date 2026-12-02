@@ -121,9 +121,21 @@ describe("FileExplorer filesystem bridge", () => {
       send: vi.fn(),
       showToast: vi.fn(),
     };
+    const FileEditorStub = defineComponent({
+      name: "FileEditor",
+      props: ["path", "navigation"],
+      setup() {
+        return () => h("div", { "data-test": "file-editor-stub" });
+      },
+    });
+    useFileRevealStore().request({ path: "/local/README.md", line: 12 });
 
-    const wrapper = mount(FileExplorer, { props: { context } });
+    const wrapper = mount(FileExplorer, {
+      props: { context },
+      global: { stubs: { FileEditor: FileEditorStub } },
+    });
     await flushPromises();
+    expect(wrapper.getComponent(FileEditorStub).props("navigation")).toMatchObject({ line: 12 });
     await wrapper.find('[data-test="file-search-trigger"]').trigger("click");
     await wrapper.find('[data-test="file-name-search"]').setValue("search");
     await flushPromises();
@@ -136,6 +148,14 @@ describe("FileExplorer filesystem bridge", () => {
     await flushPromises();
     expect(wrapper.find('[data-test="file-search-overlay"]').exists()).toBe(false);
     expect(wrapper.find(".tree-scroll").text()).toContain("README.md");
+    expect(wrapper.getComponent(FileEditorStub).props("navigation")).toBeNull();
+
+    useFileRevealStore().request({ path: "/local/README.md", line: 15 });
+    await flushPromises();
+    expect(wrapper.getComponent(FileEditorStub).props("navigation")).toMatchObject({ line: 15 });
+
+    await wrapper.get(".file-explorer").trigger("keydown", { key: "Tab", ctrlKey: true });
+    expect(wrapper.getComponent(FileEditorStub).props("navigation")).toBeNull();
   });
 
   it("waits for the initial tree load before revealing a terminal file link", async () => {
@@ -166,7 +186,7 @@ describe("FileExplorer filesystem bridge", () => {
 
     const wrapper = mount(FileExplorer, { props: { context } });
     await Promise.resolve();
-    expect(revealStore.pending).toBe(target);
+    expect(revealStore.pending).toEqual({ path: target });
 
     resolveRoot([{ name: "Music", isDir: true }]);
     await flushPromises();
@@ -174,6 +194,46 @@ describe("FileExplorer filesystem bridge", () => {
     expect(revealStore.pending).toBeNull();
     expect(wrapper.get(`.node[data-path="${target}"]`).classes()).toContain("selected");
     expect(wrapper.text()).toContain("demo.mp4");
+  });
+
+  it("opens a terminal file location in source view and forwards its navigation", async () => {
+    const target = "/workspace/README.md";
+    (platform.pluginHost!.fs.listDir as ReturnType<typeof vi.fn>).mockImplementation(async (path: string) => {
+      if (path === "/workspace") return [{ name: "README.md", isDir: false }];
+      return [];
+    });
+    const FileEditorStub = defineComponent({
+      name: "FileEditor",
+      props: ["path", "viewMode", "navigation"],
+      setup() {
+        return () => h("div", { "data-test": "file-editor-stub" });
+      },
+    });
+    const context: PluginContext = {
+      activePane: ref(null),
+      activeSessionId: computed(() => "local-session"),
+      activeIsRemote: computed(() => false),
+      activeSessionConnection: computed(() => null),
+      activeEndpoint: computed(() => null),
+      activeCwd: computed(() => "/workspace"),
+      terminalThemeId: computed(() => "classic"),
+      send: vi.fn(),
+      showToast: vi.fn(),
+    };
+    const revealStore = useFileRevealStore();
+    const requestId = revealStore.request({ path: target, line: 12 });
+
+    const wrapper = mount(FileExplorer, {
+      props: { context },
+      global: { stubs: { FileEditor: FileEditorStub } },
+    });
+    await flushPromises();
+
+    const editor = wrapper.getComponent(FileEditorStub);
+    expect(revealStore.pending).toBeNull();
+    expect(editor.props("path")).toBe(target);
+    expect(editor.props("viewMode")).toBe("code");
+    expect(editor.props("navigation")).toEqual({ requestId, path: target, line: 12 });
   });
 
   it("keeps a terminal file reveal pending until the session cwd and tree are ready", async () => {
@@ -204,7 +264,7 @@ describe("FileExplorer filesystem bridge", () => {
     });
     await flushPromises();
 
-    expect(revealStore.pending).toBe(target);
+    expect(revealStore.pending).toEqual({ path: target });
 
     activeCwd.value = "/workspace";
     await flushPromises();
@@ -255,7 +315,7 @@ describe("FileExplorer filesystem bridge", () => {
 
     resolveFirst(false);
     await flushPromises();
-    expect(revealStore.pending).toBe(target);
+    expect(revealStore.pending).toEqual({ path: target });
     expect(context.showToast).not.toHaveBeenCalled();
 
     resolveSecond(true);
@@ -306,7 +366,7 @@ describe("FileExplorer filesystem bridge", () => {
 
     resolveFirst(true);
     await flushPromises();
-    expect(revealStore.pending).toBe(target);
+    expect(revealStore.pending).toEqual({ path: target });
     expect(wrapper.findComponent({ name: "FileEditor" }).exists()).toBe(false);
 
     resolveSecond(true);

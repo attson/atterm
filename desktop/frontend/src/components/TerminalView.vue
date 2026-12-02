@@ -60,6 +60,7 @@ import {
   linkSegmentsAtBufferRow,
   normalizeLinkMatch,
   normalizeForOpen,
+  resolveFileLocationForReveal,
   resolvePathForReveal,
   shouldActivateLink,
   type BufferLike,
@@ -2197,24 +2198,24 @@ async function openLinkMatch(hit: LinkMatch) {
   // stay in the remote explorer because the local OS cannot resolve them.
   if (hit.kind === "path" || hit.kind === "file") {
     const cwd = liveCwd.value ?? props.currentCwd;
-    const abs = resolvePathForReveal(hit, cachedHomeDir, cwd);
-    if (!abs) {
+    const target = resolveFileLocationForReveal(hit, cachedHomeDir, cwd);
+    if (!target) {
       const key = hit.text.startsWith("~/")
         ? "terminal.link.openFailedNoHome"
         : "terminal.link.openFailed";
       emit("toast", t(key));
       return;
     }
-    if (props.isLocalSession && platform.pluginHost && !isPathWithinRoot(abs, cwd)) {
+    if (props.isLocalSession && platform.pluginHost && !isPathWithinRoot(target.path, cwd)) {
       try {
-        await platform.pluginHost.fs.revealInOS(abs);
+        await platform.pluginHost.fs.revealInOS(target.path);
       } catch (err) {
-        logWarn("term", "reveal in OS failed", { path: abs, error: errText(err) });
+        logWarn("term", "reveal in OS failed", { path: target.path, error: errText(err) });
         emit("toast", t("terminal.link.openFailed"));
       }
       return;
     }
-    fileRevealStore.request(abs);
+    fileRevealStore.request(target);
     return;
   }
   const url = normalizeForOpen(hit, cachedHomeDir);

@@ -1,3 +1,5 @@
+import { parseFileLocation, type FileLocation } from "./fileLocation";
+
 export type LinkKind = "http" | "file" | "path";
 
 export interface LinkMatch {
@@ -295,18 +297,30 @@ export function resolvePathForReveal(
   homeDir: string | undefined,
   cwd: string | undefined,
 ): string | null {
+  return resolveFileLocationForReveal(match, homeDir, cwd)?.path ?? null;
+}
+
+export function resolveFileLocationForReveal(
+  match: LinkMatch,
+  homeDir: string | undefined,
+  cwd: string | undefined,
+): FileLocation | null {
   if (match.kind === "http") return null;
-  const raw = match.text;
+  const location = parseFileLocation(match.text);
+  const raw = location.path;
+  let path: string;
   if (match.kind === "file") {
-    return raw.startsWith("file://") ? raw.slice("file://".length) : raw;
-  }
-  if (raw.startsWith("/")) return raw;
-  if (raw.startsWith("~/") || raw === "~/") {
+    path = raw.startsWith("file://") ? raw.slice("file://".length) : raw;
+  } else if (raw.startsWith("/")) {
+    path = raw;
+  } else if (raw.startsWith("~/") || raw === "~/") {
     if (!homeDir) return null;
-    return homeDir.replace(/\/+$/, "") + raw.slice(1);
+    path = homeDir.replace(/\/+$/, "") + raw.slice(1);
+  } else {
+    if (!cwd?.startsWith("/")) return null;
+    path = normalizeAbsolutePath(`${cwd}/${raw}`);
   }
-  if (!cwd?.startsWith("/")) return null;
-  return normalizeAbsolutePath(`${cwd}/${raw}`);
+  return { ...location, path };
 }
 
 /** True when path is the root itself or one of its descendants. */

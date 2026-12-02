@@ -11,13 +11,13 @@ describe("fileReveal store", () => {
     const s = useFileRevealStore();
     expect(s.pending).toBe(null);
     s.request("/a/b.txt");
-    expect(s.pending).toBe("/a/b.txt");
+    expect(s.pending).toEqual({ path: "/a/b.txt" });
   });
 
   it("consume returns and clears pending", () => {
     const s = useFileRevealStore();
     s.request("/a/b.txt");
-    expect(s.consume()).toBe("/a/b.txt");
+    expect(s.consume()).toEqual({ path: "/a/b.txt" });
     expect(s.pending).toBe(null);
   });
 
@@ -35,8 +35,18 @@ describe("fileReveal store", () => {
     expect(second).toBe(first + 1);
     expect(s.requestSeq).toBe(second);
     expect(s.consume(first)).toBeNull();
-    expect(s.pending).toBe("/a/b.txt");
-    expect(s.consume(second)).toBe("/a/b.txt");
+    expect(s.pending).toEqual({ path: "/a/b.txt" });
+    expect(s.consume(second)).toEqual({ path: "/a/b.txt" });
     expect(s.pending).toBeNull();
+  });
+
+  it("preserves a source location in the pending request", () => {
+    const s = useFileRevealStore();
+    const target = { path: "/a/b.txt", line: 12, column: 4 };
+
+    s.request(target);
+
+    expect(s.pending).toEqual(target);
+    expect(s.consume()).toEqual(target);
   });
 });

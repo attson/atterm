@@ -28,6 +28,7 @@ import { useFileRevealStore } from "./fileReveal";
 import { createRemoteSessionFS } from "./remoteSessionFS";
 import type { PluginContext } from "../types";
 import { useI18n } from "../../i18n/useI18n";
+import type { FileNavigation } from "../../lib/fileLocation";
 // theme.css is loaded once from App.vue so its --ed-* vars are available
 // even before this lazy chunk is fetched.
 
@@ -107,6 +108,7 @@ const searchOpen = ref(false);
 const treeHidden = ref(false);
 
 const tabsState = ref<TabsState>({ tabs: [], activeIdx: -1 });
+const editorNavigation = ref<FileNavigation | null>(null);
 const fs = shallowRef<FileSystemBridge | null>(null);
 const fsGeneration = ref(0);
 const fileNameSearch = ref("");
@@ -146,6 +148,7 @@ watch(
       searchOpen.value = false;
       headerMenuOpen.value = false;
       pathEditing.value = false;
+      editorNavigation.value = null;
     }
     await nextTick();
     previous?.dispose?.();
@@ -246,8 +249,9 @@ async function onUploadPicked(ev: Event) {
 // tree and, when it's a file, open a preview tab.
 watch(
   () => [fileRevealStore.requestSeq, fileRevealStore.pending, fs.value, root.value, fileTreeRef.value] as const,
-  async ([requestSeq, p, bridge, currentRoot, tree]) => {
-    if (!p || !bridge || !currentRoot || !tree) return;
+  async ([requestSeq, target, bridge, currentRoot, tree]) => {
+    if (!target || !bridge || !currentRoot || !tree) return;
+    const p = target.path;
     const isCurrentReveal = () =>
       fileRevealStore.requestSeq === requestSeq &&
       fs.value === bridge &&
@@ -263,6 +267,17 @@ watch(
         return;
       }
       tabsState.value = openPath(tabsState.value, p, "persistent");
+      if (target.line !== undefined) {
+        tabsState.value = setViewMode(tabsState.value, "code");
+        editorNavigation.value = {
+          requestId: requestSeq,
+          path: p,
+          line: target.line,
+          ...(target.column === undefined ? {} : { column: target.column }),
+        };
+      } else {
+        editorNavigation.value = null;
+      }
       fileRevealStore.consume(requestSeq);
     } catch (err) {
       if (!isCurrentReveal()) return;
@@ -275,18 +290,22 @@ watch(
 );
 
 function onFileClick(path: string) {
+  editorNavigation.value = null;
   tabsState.value = openPath(tabsState.value, path, "persistent");
 }
 
 function onFileDoubleClick(path: string) {
+  editorNavigation.value = null;
   tabsState.value = openPath(tabsState.value, path, "persistent");
 }
 
 function selectTab(idx: number) {
+  editorNavigation.value = null;
   tabsState.value = { ...tabsState.value, activeIdx: idx };
 }
 
 function onSearchResult(path: string) {
+  editorNavigation.value = null;
   tabsState.value = openPath(tabsState.value, path, "persistent");
   searchOpen.value = false;
 }
@@ -303,6 +322,7 @@ function onExplorerKeydown(event: KeyboardEvent) {
     event.preventDefault();
     const step = event.shiftKey ? -1 : 1;
     const count = tabsState.value.tabs.length;
+    editorNavigation.value = null;
     tabsState.value = { ...tabsState.value, activeIdx: (tabsState.value.activeIdx + step + count) % count };
   }
 }
@@ -564,6 +584,7 @@ const explorerTheme = computed<"dimmed" | "light">(() =>
             :read-only="readOnlySession"
             :theme="explorerTheme"
             :view-mode="activeViewMode"
+            :navigation="editorNavigation"
             :show-toast="context.showToast"
             @dirty-change="onDirtyChange"
             @toggle-show-line-numbers="(v: boolean) => saveViewOption('showLineNumbers', v)"

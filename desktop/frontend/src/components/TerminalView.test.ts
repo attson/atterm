@@ -1030,10 +1030,10 @@ describe("TerminalView link provider wiring", () => {
 
   test("routes local file paths to the file reveal store, http to external URL", () => {
     expect(source).toContain("useFileRevealStore");
-    expect(source).toContain("resolvePathForReveal(hit, cachedHomeDir, cwd)");
-    expect(source).toContain("isPathWithinRoot(abs, cwd)");
-    expect(source).toContain("platform.pluginHost.fs.revealInOS(abs)");
-    expect(source).toContain("fileRevealStore.request(abs)");
+    expect(source).toContain("resolveFileLocationForReveal(hit, cachedHomeDir, cwd)");
+    expect(source).toContain("isPathWithinRoot(target.path, cwd)");
+    expect(source).toContain("platform.pluginHost.fs.revealInOS(target.path)");
+    expect(source).toContain("fileRevealStore.request(target)");
     expect(source).toContain("platform.system.openExternalURL(url)");
   });
 

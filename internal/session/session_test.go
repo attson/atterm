@@ -122,6 +122,62 @@ func TestSilenceWaitingTinyRedrawPreservesLastOutputActivity(t *testing.T) {
 	}
 }
 
+func TestSilenceWaitingSingleLargeRedrawPreservesLastOutputActivity(t *testing.T) {
+	t.Setenv("ATTERM_TASK_SILENCE_RESTORE_BYTES", "32")
+	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
+	lastOutputAt := time.Now().Add(-3 * time.Hour).Unix()
+	s.mu.Lock()
+	s.meta.TaskState = proto.TaskStateWaitingInput
+	s.meta.LastOutputAt = lastOutputAt
+	s.waitingFromSilence = true
+	s.mu.Unlock()
+	var activityNotifications atomic.Int32
+	s.SetActivityChangedHook(func() { activityNotifications.Add(1) })
+
+	s.PushOut(1, []byte(strings.Repeat("r", 4096)))
+
+	info := s.Info()
+	if info.LastOutputAt != lastOutputAt {
+		t.Fatalf("LastOutputAt after single large redraw = %d; want %d", info.LastOutputAt, lastOutputAt)
+	}
+	if info.TaskState != proto.TaskStateWaitingInput {
+		t.Fatalf("TaskState after single large redraw = %q; want waiting_input", info.TaskState)
+	}
+	if got := activityNotifications.Load(); got != 0 {
+		t.Fatalf("activity notifications after single large redraw = %d; want 0", got)
+	}
+}
+
+func TestSimultaneousLargeRedrawsPreserveIndependentSessionActivity(t *testing.T) {
+	t.Setenv("ATTERM_TASK_SILENCE_RESTORE_BYTES", "32")
+	const sessionCount = 6
+	sessions := make([]*Session, 0, sessionCount)
+	lastOutputs := make([]int64, 0, sessionCount)
+	for i := 0; i < sessionCount; i++ {
+		s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
+		lastOutputAt := time.Now().Add(-time.Duration(i+1) * time.Hour).Unix()
+		s.mu.Lock()
+		s.meta.TaskState = proto.TaskStateWaitingInput
+		s.meta.LastOutputAt = lastOutputAt
+		s.waitingFromSilence = true
+		s.mu.Unlock()
+		sessions = append(sessions, s)
+		lastOutputs = append(lastOutputs, lastOutputAt)
+	}
+
+	for i, s := range sessions {
+		s.PushOut(uint64(i+1), []byte(strings.Repeat("r", 4096)))
+	}
+
+	for i, s := range sessions {
+		info := s.Info()
+		if info.TaskState != proto.TaskStateWaitingInput || info.LastOutputAt != lastOutputs[i] {
+			t.Fatalf("session %d after simultaneous redraw = state %q, LastOutputAt %d; want waiting_input, %d",
+				i, info.TaskState, info.LastOutputAt, lastOutputs[i])
+		}
+	}
+}
+
 func TestSameSizeResizeRepaintPreservesActivity(t *testing.T) {
 	t.Setenv("ATTERM_TASK_SILENCE_RESTORE_BYTES", "32")
 	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
@@ -146,6 +202,97 @@ func TestSameSizeResizeRepaintPreservesActivity(t *testing.T) {
 	}
 }
 
+func TestResizeClearsPendingOutputRestoreCandidate(t *testing.T) {
+	t.Setenv("ATTERM_TASK_SILENCE_RESTORE_BYTES", "32")
+	t.Setenv("ATTERM_TASK_SILENCE_RESIZE_GRACE_MS", "20")
+	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
+	lastOutputAt := time.Now().Add(-3 * time.Hour).Unix()
+	s.mu.Lock()
+	s.meta.TaskState = proto.TaskStateWaitingInput
+	s.meta.LastOutputAt = lastOutputAt
+	s.waitingFromSilence = true
+	s.mu.Unlock()
+
+	s.PushOut(1, []byte(strings.Repeat("a", 64)))
+	s.UpdateSize(120, 30)
+	time.Sleep(1100 * time.Millisecond)
+	s.PushOut(2, []byte(strings.Repeat("b", 64)))
+
+	info := s.Info()
+	if info.TaskState != proto.TaskStateWaitingInput {
+		t.Fatalf("TaskState after resize split two output bursts = %q; want waiting_input", info.TaskState)
+	}
+	if info.LastOutputAt != lastOutputAt {
+		t.Fatalf("LastOutputAt after resize split two output bursts = %d; want %d", info.LastOutputAt, lastOutputAt)
+	}
+}
+
+func TestAcceptedSubmitRestoresSilenceWaiting(t *testing.T) {
+	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
+	lastOutputAt := time.Now().Add(-3 * time.Hour).Unix()
+	s.mu.Lock()
+	s.meta.TaskState = proto.TaskStateWaitingInput
+	s.meta.LastOutputAt = lastOutputAt
+	s.waitingFromSilence = true
+	s.mu.Unlock()
+
+	if !s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: []byte("\r")}) {
+		t.Fatal("submit input frame was not accepted")
+	}
+	info := s.Info()
+	if info.TaskState != proto.TaskStateRunning {
+		t.Fatalf("TaskState after accepted submit = %q; want running", info.TaskState)
+	}
+	if info.LastOutputAt != lastOutputAt {
+		t.Fatalf("LastOutputAt after submit without output = %d; want %d", info.LastOutputAt, lastOutputAt)
+	}
+
+	s.PushOut(1, []byte("answer"))
+	if got := s.Info().LastOutputAt; got == lastOutputAt {
+		t.Fatalf("LastOutputAt stayed at %d after submitted turn produced output", lastOutputAt)
+	}
+}
+
+func TestNonSubmitInputDoesNotRestoreSilenceWaiting(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload []byte
+	}{
+		{name: "ordinary character", payload: []byte("x")},
+		{name: "arrow key", payload: []byte("\x1b[A")},
+		{name: "bracketed paste with newline", payload: []byte("\x1b[200~first\nsecond\x1b[201~")},
+		{name: "text ending in return", payload: []byte("draft\r")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
+			s.mu.Lock()
+			s.meta.TaskState = proto.TaskStateWaitingInput
+			s.waitingFromSilence = true
+			s.mu.Unlock()
+
+			if !s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: tt.payload}) {
+				t.Fatal("input frame was not accepted")
+			}
+			if got := s.Info().TaskState; got != proto.TaskStateWaitingInput {
+				t.Fatalf("TaskState after non-submit input = %q; want waiting_input", got)
+			}
+		})
+	}
+}
+
+func TestAcceptedSubmitDoesNotOverrideHookWaiting(t *testing.T) {
+	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24, Type: SessionTypeAI, TaskState: proto.TaskStateRunning})
+	s.ApplyHookState(proto.TaskStateWaitingInput)
+
+	if !s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: []byte("\r")}) {
+		t.Fatal("submit input frame was not accepted")
+	}
+	if got := s.Info().TaskState; got != proto.TaskStateWaitingInput {
+		t.Fatalf("hook-driven TaskState after submit = %q; want waiting_input", got)
+	}
+}
+
 func TestResizeRepaintDoesNotTriggerWaitingKeywordHeuristic(t *testing.T) {
 	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
 	lastOutputAt := time.Now().Add(-3 * time.Hour).Unix()
@@ -166,7 +313,7 @@ func TestResizeRepaintDoesNotTriggerWaitingKeywordHeuristic(t *testing.T) {
 	}
 }
 
-func TestAcceptedInputEndsResizeRepaintGrace(t *testing.T) {
+func TestAcceptedSubmitEndsResizeRepaintGrace(t *testing.T) {
 	t.Setenv("ATTERM_TASK_SILENCE_RESTORE_BYTES", "4")
 	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
 	lastOutputAt := time.Now().Add(-3 * time.Hour).Unix()
@@ -177,7 +324,7 @@ func TestAcceptedInputEndsResizeRepaintGrace(t *testing.T) {
 	s.mu.Unlock()
 
 	s.UpdateSize(80, 24)
-	if !s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: []byte("x")}) {
+	if !s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: []byte("\r")}) {
 		t.Fatal("input frame was not accepted")
 	}
 	s.PushOut(1, []byte("real output"))
@@ -191,7 +338,7 @@ func TestAcceptedInputEndsResizeRepaintGrace(t *testing.T) {
 	}
 }
 
-func TestConcurrentOutputAfterAcceptedInputEndsResizeGrace(t *testing.T) {
+func TestConcurrentOutputAfterAcceptedSubmitEndsResizeGrace(t *testing.T) {
 	t.Setenv("ATTERM_TASK_SILENCE_RESTORE_BYTES", "4")
 	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
 	lastOutputAt := time.Now().Add(-3 * time.Hour).Unix()
@@ -216,7 +363,7 @@ func TestConcurrentOutputAfterAcceptedInputEndsResizeGrace(t *testing.T) {
 	s.UpdateSize(80, 24)
 	sendDone := make(chan bool, 1)
 	go func() {
-		sendDone <- s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: []byte("x")})
+		sendDone <- s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: []byte("\r")})
 	}()
 
 	<-callbackEntered
@@ -250,7 +397,7 @@ func TestRejectedInputDoesNotEndResizeRepaintGrace(t *testing.T) {
 			t.Fatalf("fill frame %d was not accepted", i)
 		}
 	}
-	if s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: []byte("x")}) {
+	if s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: []byte("\r")}) {
 		t.Fatal("input frame was accepted with a full queue")
 	}
 	s.PushOut(1, []byte("real-looking output"))
@@ -264,7 +411,7 @@ func TestRejectedInputDoesNotEndResizeRepaintGrace(t *testing.T) {
 	}
 }
 
-func TestOutputActivityResumesAfterResizeGraceExpires(t *testing.T) {
+func TestOutputActivityRequiresTwoBurstsAfterResizeGraceExpires(t *testing.T) {
 	t.Setenv("ATTERM_TASK_SILENCE_RESTORE_BYTES", "4")
 	t.Setenv("ATTERM_TASK_SILENCE_RESIZE_GRACE_MS", "20")
 	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
@@ -278,6 +425,12 @@ func TestOutputActivityResumesAfterResizeGraceExpires(t *testing.T) {
 	s.UpdateSize(80, 24)
 	time.Sleep(40 * time.Millisecond)
 	s.PushOut(1, []byte("real output"))
+	if info := s.Info(); info.LastOutputAt != lastOutputAt || info.TaskState != proto.TaskStateWaitingInput {
+		t.Fatalf("first burst after resize grace = state %q, LastOutputAt %d; want waiting_input, %d",
+			info.TaskState, info.LastOutputAt, lastOutputAt)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	s.PushOut(2, []byte("continued output"))
 
 	info := s.Info()
 	if info.LastOutputAt == lastOutputAt {

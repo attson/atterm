@@ -252,11 +252,16 @@ func TestSilence_OutputRestoresRunningFromSilenceWaiting(t *testing.T) {
 	if att == 0 {
 		t.Fatalf("setup precondition: expected AttentionAt to be bumped")
 	}
-	// Now output arrives. State should flip back to running; AttentionAt MUST
-	// remain at the bumped value (spec §6 is explicit on this).
+	// A first qualifying burst is only a candidate. It must not publish
+	// running or activity until output continues in a later burst window.
 	s.updateTerminalState([]byte("hello"))
+	if s.Info().TaskState != proto.TaskStateWaitingInput {
+		t.Fatalf("first output burst should remain waiting; got %q", s.Info().TaskState)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	s.updateTerminalState([]byte("world"))
 	if s.Info().TaskState != proto.TaskStateRunning {
-		t.Fatalf("expected output to restore running; got %q", s.Info().TaskState)
+		t.Fatalf("expected sustained output to restore running; got %q", s.Info().TaskState)
 	}
 	s.mu.RLock()
 	wfs := s.waitingFromSilence
@@ -379,9 +384,16 @@ func TestSilence_RestoreResumesAfterResizeGraceCloses(t *testing.T) {
 	s.updateTerminalState([]byte("\x1b[2J\x1b[H")) // small repaint chunk
 	// Wait past the grace window.
 	time.Sleep(80 * time.Millisecond)
-	// Now sustained "real" output past the byte threshold.
+	// A first burst after grace only establishes a restore candidate.
 	for i := 0; i < 4; i++ {
 		s.updateTerminalState([]byte("0123456789"))
+	}
+	if s.Info().TaskState != proto.TaskStateWaitingInput {
+		t.Fatalf("first post-resize burst should remain waiting; got %q", s.Info().TaskState)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	for i := 0; i < 4; i++ {
+		s.updateTerminalState([]byte("abcdefghij"))
 	}
 	if s.Info().TaskState != proto.TaskStateRunning {
 		t.Fatalf("output past resize-grace should restore running; got %q", s.Info().TaskState)
@@ -408,12 +420,39 @@ func TestSilence_LargeOutputRestoresFromSilence(t *testing.T) {
 	if s.Info().TaskState != proto.TaskStateWaitingInput {
 		t.Fatalf("setup: expected silence flip; got %q", s.Info().TaskState)
 	}
-	// Several small chunks summing past 32 bytes.
+	// Several small chunks summing past 32 bytes establish the candidate.
 	for i := 0; i < 4; i++ {
 		s.updateTerminalState([]byte("0123456789"))
 	}
+	if s.Info().TaskState != proto.TaskStateWaitingInput {
+		t.Fatalf("first large burst should remain waiting; got %q", s.Info().TaskState)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	for i := 0; i < 4; i++ {
+		s.updateTerminalState([]byte("abcdefghij"))
+	}
 	if s.Info().TaskState != proto.TaskStateRunning {
 		t.Fatalf("sustained output should restore running; got %q", s.Info().TaskState)
+	}
+}
+
+func TestSilence_SameWindowOutputCannotBeConfirmedByLaterTinyRedraw(t *testing.T) {
+	t.Setenv("ATTERM_TASK_SILENCE_RESTORE_BYTES", "32")
+	s := New(uuid.New(), proto.SessionInfo{Cols: 80, Rows: 24})
+	s.mu.Lock()
+	s.meta.TaskState = proto.TaskStateWaitingInput
+	s.meta.Type = SessionTypeAI
+	s.waitingFromSilence = true
+	s.mu.Unlock()
+
+	s.updateTerminalState([]byte("first burst is larger than threshold"))
+	time.Sleep(300 * time.Millisecond)
+	s.updateTerminalState([]byte("same redraw is also larger than threshold"))
+	time.Sleep(800 * time.Millisecond)
+	s.updateTerminalState([]byte("x"))
+
+	if got := s.Info().TaskState; got != proto.TaskStateWaitingInput {
+		t.Fatalf("tiny redraw must not confirm bytes accumulated in the candidate window; got %q", got)
 	}
 }
 
@@ -510,8 +549,10 @@ func TestSilence_RepeatSilenceIsMonotone(t *testing.T) {
 	}
 	// Wait at least 1 second so that AttentionAt (unix seconds) can be strictly greater.
 	time.Sleep(1100 * time.Millisecond)
-	// Output arrives → restore to running.
-	s.updateTerminalState([]byte("x"))
+	// Explicit submit is authoritative and restores immediately.
+	if !s.SendInbound(proto.Frame{Type: proto.TypeIn, Payload: []byte("\r")}) {
+		t.Fatal("submit input frame was not accepted")
+	}
 	if s.Info().TaskState != proto.TaskStateRunning {
 		t.Fatalf("expected restore to running; got %q", s.Info().TaskState)
 	}

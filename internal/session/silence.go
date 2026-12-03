@@ -37,11 +37,10 @@ func envSilenceThresholdMS() int64 {
 }
 
 // envSilenceRestoreByteThreshold reads the byte-accumulator threshold for
-// restoring running from heuristic waiting_input. A single cursor blink is
-// typically a handful of bytes (`\x1b[?25l\x1b[?25h`); meaningful AI output
-// is hundreds. The default (256) keeps the sidebar in waiting_input through
-// claude's idle spinner/cursor redraws but flips back to running as soon as
-// real content streams.
+// qualifying an output burst while in heuristic waiting_input. A single
+// cursor blink is typically a handful of bytes (`\x1b[?25l\x1b[?25h`);
+// meaningful AI output is hundreds. Two qualifying bursts in separate
+// activity windows are required before the session restores running.
 func envSilenceRestoreByteThreshold() int64 {
 	v := os.Getenv("ATTERM_TASK_SILENCE_RESTORE_BYTES")
 	if v == "" {
@@ -104,27 +103,39 @@ func (s *Session) resetSilenceActivityBurstLocked() {
 	s.silenceActivityStartedMono = time.Time{}
 }
 
-// resetSilenceRestoreLocked clears the restore accumulator together with its
-// burst window. Every non-restore transition goes through here so the counter
-// and the window it is measured over cannot drift apart.
+// resetSilenceRestoreLocked clears both restore stages. Every non-restore
+// transition goes through here so a candidate cannot cross a resize or state
+// boundary and combine unrelated output bursts.
 func (s *Session) resetSilenceRestoreLocked() {
 	s.silenceRestoreBytes = 0
 	s.silenceRestoreStartedMono = time.Time{}
+	s.silenceRestoreCandidateMono = time.Time{}
 }
 
 // noteSilenceRestoreLocked accumulates output arriving while the session sits
-// in heuristic waiting_input and reports whether it now looks like real
-// content rather than a TUI redraw.
-//
-// This is the mirror image of noteRunningSilenceActivityLocked and MUST stay
-// symmetric with it: both sides ask "did at least silenceRestoreByteThreshold
-// bytes arrive inside one silenceActivityBurstWindow?". An asymmetric pair is
-// an oscillator. The restore side used to accumulate with no window at all, so
-// a drip too thin to *hold* running (blinking cursor, spinner frame) still
-// summed its way past the threshold given enough seconds, restored running,
-// and the silence timer flipped it straight back — a session-lifetime
-// live→now→live blink in the sidebar and desk widget.
+// in heuristic waiting_input. The first threshold-sized burst establishes a
+// candidate only. A second qualifying burst must arrive in a later activity
+// window before output is considered sustained enough to restore running.
+// Slow drips never qualify, while an isolated full-screen redraw cannot satisfy
+// both stages no matter how many bytes it contains.
 func (s *Session) noteSilenceRestoreLocked(data []byte, now time.Time) bool {
+	candidateTTL := time.Duration(s.silenceThresholdMS) * time.Millisecond
+	if minimum := 2 * silenceActivityBurstWindow; candidateTTL < minimum {
+		candidateTTL = minimum
+	}
+	if !s.silenceRestoreCandidateMono.IsZero() &&
+		now.Sub(s.silenceRestoreCandidateMono) > candidateTTL {
+		s.resetSilenceRestoreLocked()
+	}
+	if !s.silenceRestoreCandidateMono.IsZero() &&
+		now.Sub(s.silenceRestoreCandidateMono) < silenceActivityBurstWindow {
+		// The second burst must start in a later activity window. Discard
+		// same-window bytes so a tiny redraw after the boundary cannot confirm
+		// a large repaint that already happened during the candidate window.
+		s.silenceRestoreBytes = 0
+		s.silenceRestoreStartedMono = time.Time{}
+		return false
+	}
 	chunkBytes := int64(len(data))
 	if s.silenceRestoreStartedMono.IsZero() ||
 		now.Sub(s.silenceRestoreStartedMono) > silenceActivityBurstWindow {
@@ -133,7 +144,16 @@ func (s *Session) noteSilenceRestoreLocked(data []byte, now time.Time) bool {
 	} else {
 		s.silenceRestoreBytes += chunkBytes
 	}
-	return s.silenceRestoreBytes >= s.silenceRestoreByteThreshold
+	if s.silenceRestoreBytes < s.silenceRestoreByteThreshold {
+		return false
+	}
+	if s.silenceRestoreCandidateMono.IsZero() {
+		s.silenceRestoreCandidateMono = now
+		s.silenceRestoreBytes = 0
+		s.silenceRestoreStartedMono = time.Time{}
+		return false
+	}
+	return now.Sub(s.silenceRestoreCandidateMono) >= silenceActivityBurstWindow
 }
 
 func (s *Session) noteRunningSilenceActivityLocked(data []byte, now time.Time) {
@@ -255,7 +275,7 @@ func (s *Session) onSilenceFired() {
 	s.meta.TaskState = proto.TaskStateWaitingInput
 	s.meta.AttentionAt = now.Unix()
 	s.waitingFromSilence = true
-	s.silenceRestoreBytes = 0
+	s.resetSilenceRestoreLocked()
 	s.resetSilenceActivityBurstLocked()
 	s.fireTaskStateLocked(proto.TaskStateRunning, proto.TaskStateWaitingInput, TaskMeta{})
 	metaHook := s.onMetaChanged

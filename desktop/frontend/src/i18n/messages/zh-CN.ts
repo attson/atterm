@@ -240,6 +240,7 @@ export const zhCN = {
     inputHistory: {
       title: "用户输入记录",
       copied: "已复制",
+      attachments: "{count} 个附件",
       imagesUnavailable: "原图已不在缓存中",
       copyTextOnly: "仅复制文本",
       pasteRouteUnavailable: "当前通道无法粘贴图文，请关闭 Relay 直连后重试。",

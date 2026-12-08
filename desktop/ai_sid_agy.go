@@ -145,6 +145,50 @@ func agyWorkspaceMatchesCwd(urisJSON, cwd string) bool {
 	return false
 }
 
+func validateAgyConversationWorkspace(dataDir, sid, cwd string) error {
+	if _, err := uuid.Parse(sid); err != nil {
+		return fmt.Errorf("invalid conversation id")
+	}
+	if cwd == "" {
+		return fmt.Errorf("empty recovery cwd")
+	}
+
+	dbPath := filepath.Join(dataDir, "conversation_summaries.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return fmt.Errorf("conversation metadata unavailable: %w", err)
+	}
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro", dbPath))
+	if err != nil {
+		return fmt.Errorf("open conversation metadata: %w", err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var urisJSON string
+	if err := db.QueryRowContext(ctx,
+		"SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?", sid,
+	).Scan(&urisJSON); err != nil {
+		return fmt.Errorf("read conversation metadata: %w", err)
+	}
+	var uris []string
+	if err := json.Unmarshal([]byte(urisJSON), &uris); err != nil {
+		return fmt.Errorf("invalid conversation workspace metadata: %w", err)
+	}
+	if !agyWorkspaceMatchesCwd(urisJSON, cwd) {
+		return fmt.Errorf("conversation workspace does not match recovery cwd")
+	}
+	return nil
+}
+
+func validateAgyRestoreConversation(sid, cwd string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("resolve home directory: %w", err)
+	}
+	return validateAgyConversationWorkspace(agyDataDir(home), sid, cwd)
+}
+
 func parseAgyTimestamp(s string) (time.Time, bool) {
 	// Standard formats written by agy/sqlite
 	formats := []string{

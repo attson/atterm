@@ -238,6 +238,7 @@ export const en = {
     inputHistory: {
       title: "Submitted inputs",
       copied: "Copied",
+      attachments: "{count} attachment(s)",
       imagesUnavailable: "Original images are no longer cached.",
       copyTextOnly: "Copy text only",
       pasteRouteUnavailable: "This connection cannot paste images and text together. Disable Relay direct connection and retry.",

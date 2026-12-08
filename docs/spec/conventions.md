@@ -675,6 +675,12 @@ remote pane 继续 attach 原 session id，不做迁移。`recovery.json`
 Blob 和 object URL 不得加入历史 JSON、relay payload、日志或磁盘，刷新、重新 attach、
 重启和换设备后都不恢复图片预览。
 
+AGY 的 `<count> image(s) (...)  (...)` 与 `<count> media attached (...)  (...)` 都是分组标签。
+终端 hover 按 count 展示完整图片组；用户 Enter 时整组仍完整绑定的，才可用 client-local group
+id 和提交时间在 Submitted inputs 中生成独立附件入口。该入口只做 hover/focus，不进入历史
+正文或图文复制。不得把 AGY 标签交给 `detectImagePlaceholders()` 当成单张 occurrence，否则会
+静默只处理第一张；历史匹配超时、歧义或缺任一组员时宁可不显示，也不能回退到最近图片。
+
 ## Commit 风格
 
 参考现有 git log：

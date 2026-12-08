@@ -14,6 +14,7 @@ function mountPanel(overrides: Partial<{
   error: "locked" | "failed" | null;
   clipboard: ClipboardWriter;
   resolveImage: (text: string, submittedAtUnixMS: number, occurrence: number) => SessionHistoryImagePreview | null;
+  resolveAttachments: (items: ReadonlyArray<{ text: string; submitted_at_unix_ms: number }>) => SessionHistoryImagePreview[][];
 }> = {}) {
   return mount(SessionInputHistoryPanel, {
     attachTo: document.body,
@@ -224,6 +225,56 @@ describe("SessionInputHistoryPanel", () => {
     expect(document.body.querySelector("[data-test='session-input-history-image-preview']")).not.toBeNull();
     await wrapper.unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+  });
+
+  test("shows one AGY attachment entry and previews the complete submitted group", async () => {
+    const first = new Blob(["first"], { type: "image/png" });
+    const second = new Blob(["second"], { type: "image/png" });
+    const resolveAttachments = vi.fn(() => [[
+      { file: first, name: "first.png" },
+      { file: second, name: "second.png" },
+    ]]);
+    vi.stubGlobal("URL", {
+      createObjectURL: vi.fn((file: Blob) => file === first ? "blob:first" : "blob:second"),
+      revokeObjectURL: vi.fn(),
+    });
+    const wrapper = mountPanel({
+      items: [{ text: "what is this", submitted_at_unix_ms: submittedAt }],
+      resolveAttachments,
+    });
+
+    const trigger = wrapper.get("[data-test='session-input-history-attachment']");
+    expect(trigger.text()).toContain("2");
+    await trigger.trigger("mouseenter");
+
+    expect(Array.from(
+      document.body.querySelectorAll("[data-test='session-input-history-image-preview'] img"),
+      (image) => image.getAttribute("alt"),
+    )).toEqual(["first.png", "second.png"]);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+
+    await trigger.trigger("mouseleave");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:first");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:second");
+  });
+
+  test("keeps AGY attachment entry out of the existing rich-copy format", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const writeHTML = vi.fn().mockResolvedValue(undefined);
+    const wrapper = mountPanel({
+      items: [{ text: "what is this", submitted_at_unix_ms: submittedAt }],
+      clipboard: { writeText, writeHTML },
+      resolveAttachments: () => [[{
+        file: new Blob(["image"], { type: "image/png" }),
+        name: "agy.png",
+      }]],
+    });
+
+    await wrapper.get("[data-test='session-input-history-copy']").trigger("click");
+    await flushPromises();
+
+    expect(writeText).toHaveBeenCalledWith("what is this");
+    expect(writeHTML).not.toHaveBeenCalled();
   });
 
   test("keeps unmatched image placeholders as plain history text", () => {

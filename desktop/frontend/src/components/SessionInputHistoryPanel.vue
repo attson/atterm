@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { Check, Copy, History, LoaderCircle, LockKeyhole, RotateCcw, X } from "lucide-vue-next";
+import { Check, Copy, History, LoaderCircle, LockKeyhole, Paperclip, RotateCcw, X } from "lucide-vue-next";
 import type { SessionInputHistoryItem } from "../lib/connection";
 import {
   detectImagePlaceholders,
@@ -22,6 +22,9 @@ const props = defineProps<{
     submittedAtUnixMS: number,
     occurrence: number,
   ) => SessionHistoryImagePreview | null;
+  resolveAttachments?: (
+    items: readonly SessionInputHistoryItem[],
+  ) => SessionHistoryImagePreview[][];
 }>();
 
 const emit = defineEmits<{
@@ -40,15 +43,20 @@ type HistoryTextSegment = {
   occurrence: number;
   previewName: string;
 };
-const displayItems = computed(() => chronologicalItems.value.map((item) => ({
-  item,
-  segments: historyTextSegments(item),
-})));
+const displayItems = computed(() => {
+  const items = chronologicalItems.value;
+  const attachments = props.resolveAttachments?.(items) ?? items.map(() => []);
+  return items.map((item, index) => ({
+    item,
+    segments: historyTextSegments(item),
+    attachments: attachments[index] ?? [],
+  }));
+});
 const imagePreview = ref<{
-  url: string;
-  name: string;
+  images: Array<{ url: string; name: string }>;
   left: number;
   top: number;
+  gridStyle: Record<string, string>;
 } | null>(null);
 let clock: number | null = null;
 
@@ -106,27 +114,54 @@ function historyTextSegments(item: SessionInputHistoryItem): HistoryTextSegment[
 
 function hideImagePreview(): void {
   if (!imagePreview.value) return;
-  URL.revokeObjectURL(imagePreview.value.url);
+  for (const image of imagePreview.value.images) URL.revokeObjectURL(image.url);
   imagePreview.value = null;
 }
 
-function showImagePreview(item: SessionInputHistoryItem, occurrence: number, event: Event): void {
+function openImagePreview(previews: readonly SessionHistoryImagePreview[], event: Event): void {
   hideImagePreview();
-  const preview = props.resolveImage?.(item.text, item.submitted_at_unix_ms, occurrence) ?? null;
-  if (!preview) return;
-  let url: string;
+  if (previews.length === 0) return;
+  const images: Array<{ url: string; name: string }> = [];
   try {
-    url = URL.createObjectURL(preview.file);
+    for (const preview of previews) {
+      images.push({ url: URL.createObjectURL(preview.file), name: preview.name });
+    }
   } catch {
+    for (const image of images) URL.revokeObjectURL(image.url);
     return;
   }
   const target = event.currentTarget as HTMLElement | null;
   const rect = target?.getBoundingClientRect();
-  const maxWidth = 320;
-  const maxHeight = 260;
+  const maxWidth = previews.length > 1 ? 560 : 320;
+  const maxHeight = previews.length > 1 ? 420 : 260;
   const left = Math.max(8, Math.min((rect?.right ?? 8) + 8, window.innerWidth - maxWidth - 8));
   const top = Math.max(8, Math.min(rect?.top ?? 8, window.innerHeight - maxHeight - 8));
-  imagePreview.value = { url, name: preview.name, left, top };
+  const gridStyle: Record<string, string> = {};
+  if (previews.length > 1) {
+    const cols = Math.min(6, Math.ceil(Math.sqrt(previews.length)));
+    const rows = Math.ceil(previews.length / cols);
+    const availableWidth = Math.max(1, Math.min(540, window.innerWidth - 28));
+    const availableHeight = Math.max(1, Math.min(400, window.innerHeight - 28));
+    const horizontalGap = cols > 1 ? Math.floor((availableWidth - cols) / (cols - 1)) : 6;
+    const verticalGap = rows > 1 ? Math.floor((availableHeight - rows) / (rows - 1)) : 6;
+    const gap = Math.max(0, Math.min(6, horizontalGap, verticalGap));
+    const tileWidth = Math.max(1, Math.floor((availableWidth - (cols - 1) * gap) / cols));
+    const tileHeight = Math.max(1, Math.floor((availableHeight - (rows - 1) * gap) / rows));
+    gridStyle.gridTemplateColumns = `repeat(${cols}, ${tileWidth}px)`;
+    gridStyle.gridAutoRows = `${tileHeight}px`;
+    gridStyle.gap = `${gap}px`;
+  }
+  imagePreview.value = { images, left, top, gridStyle };
+}
+
+function showImagePreview(item: SessionInputHistoryItem, occurrence: number, event: Event): void {
+  const preview = props.resolveImage?.(item.text, item.submitted_at_unix_ms, occurrence) ?? null;
+  openImagePreview(preview ? [preview] : [], event);
+}
+
+function showAttachmentPreview(index: number, event: Event): void {
+  const previews = props.resolveAttachments?.(chronologicalItems.value)?.[index] ?? [];
+  openImagePreview(previews, event);
 }
 
 watch(
@@ -231,7 +266,7 @@ onBeforeUnmount(() => {
         </div>
         <ol class="session-input-history-list">
           <li
-            v-for="({ item, segments }, index) in displayItems"
+            v-for="({ item, segments, attachments }, index) in displayItems"
             :key="`${item.submitted_at_unix_ms}-${index}`"
             data-test="session-input-history-item"
           >
@@ -277,6 +312,19 @@ onBeforeUnmount(() => {
               </template>
             </div>
             <button
+              v-if="attachments.length"
+              type="button"
+              class="session-input-history-attachment"
+              data-test="session-input-history-attachment"
+              @mouseenter="showAttachmentPreview(index, $event)"
+              @mouseleave="hideImagePreview"
+              @focus="showAttachmentPreview(index, $event)"
+              @blur="hideImagePreview"
+            >
+              <Paperclip :size="13" aria-hidden="true" />
+              {{ t('terminal.inputHistory.attachments', { count: attachments.length }) }}
+            </button>
+            <button
               v-if="copyState?.item === item && (copyState.status === 'missing' || copyState.status === 'failed')"
               type="button"
               class="session-input-history-text-only"
@@ -292,11 +340,17 @@ onBeforeUnmount(() => {
     <div
       v-if="imagePreview"
       class="session-input-history-image-preview"
+      :class="{ multiple: imagePreview.images.length > 1 }"
       data-test="session-input-history-image-preview"
       role="tooltip"
-      :style="{ left: `${imagePreview.left}px`, top: `${imagePreview.top}px` }"
+      :style="{ left: `${imagePreview.left}px`, top: `${imagePreview.top}px`, ...imagePreview.gridStyle }"
     >
-      <img :src="imagePreview.url" :alt="imagePreview.name" />
+      <img
+        v-for="image in imagePreview.images"
+        :key="image.url"
+        :src="image.url"
+        :alt="image.name"
+      />
     </div>
   </Teleport>
 </template>
@@ -488,11 +542,32 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 
+.session-input-history-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--link, #58a6ff);
+  background: rgba(88, 166, 255, 0.08);
+  font: 11px/1.3 var(--font-mono);
+  cursor: zoom-in;
+}
+
+.session-input-history-attachment:hover,
+.session-input-history-attachment:focus-visible {
+  border-color: currentColor;
+  outline: none;
+}
+
 .session-input-history-image-preview {
   position: fixed;
   z-index: 1000;
-  max-width: min(320px, calc(100vw - 16px));
-  max-height: 260px;
+  max-width: min(560px, calc(100vw - 16px));
+  max-height: min(420px, calc(100vh - 16px));
   padding: 6px;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 6px;
@@ -501,11 +576,20 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
+.session-input-history-image-preview.multiple {
+  display: grid;
+}
+
 .session-input-history-image-preview img {
   display: block;
+  width: 100%;
   max-width: 300px;
   max-height: 240px;
   object-fit: contain;
+}
+
+.session-input-history-image-preview:not(.multiple) img {
+  width: auto;
 }
 
 .session-input-history-spinner {

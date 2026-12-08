@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   detectImagePlaceholders,
+  detectTerminalImagePreviewTargets,
   imagePlaceholderSegmentsAtBufferRow,
+  terminalImagePreviewTargetSegmentsAtBufferRow,
   useTerminalImagePreview,
 } from "./useTerminalImagePreview";
 import {
@@ -167,6 +169,69 @@ describe("terminal image placeholder matching", () => {
       expect.objectContaining({ occurrence: 0, row: 1, startCell: 0, endCell: 8 }),
     ]);
   });
+
+  it("detects AGY image groups without changing history placeholders", () => {
+    const label = "2 image(s) (ctrl+o to expand)  (ctrl+r to remove)";
+
+    expect(detectTerminalImagePreviewTargets(label)).toEqual([{
+      kind: "agy",
+      start: 0,
+      end: label.length,
+      text: label,
+      count: 2,
+      slotStart: 0,
+    }]);
+    expect(detectImagePlaceholders(label)).toEqual([]);
+  });
+
+  it("detects AGY media-attached groups without changing history placeholders", () => {
+    const label = "1 media attached (clipboard, 133 KB, image/png)  (ctrl+o to expand)";
+
+    expect(detectTerminalImagePreviewTargets(label)).toEqual([{
+      kind: "agy",
+      start: 0,
+      end: label.length,
+      text: label,
+      count: 1,
+      slotStart: 0,
+    }]);
+    expect(detectImagePlaceholders(label)).toEqual([]);
+  });
+
+  it("rejects malformed or oversized AGY image groups", () => {
+    expect(detectTerminalImagePreviewTargets("0 image(s) (open)  (remove)")).toEqual([]);
+    expect(detectTerminalImagePreviewTargets("33 image(s) (open)  (remove)")).toEqual([]);
+    expect(detectTerminalImagePreviewTargets("2 images (open)  (remove)")).toEqual([]);
+    expect(detectTerminalImagePreviewTargets("2 image(s) (open) (remove)")).toEqual([]);
+  });
+
+  it("recomputes wrapped segments for one AGY group", () => {
+    const label = "2 image(s) (open)  (remove)";
+    const cols = 16;
+    const buffer = fakeBuffer([
+      { text: label.slice(0, cols) },
+      { text: label.slice(cols), wrapped: true },
+    ], cols);
+
+    expect(terminalImagePreviewTargetSegmentsAtBufferRow(buffer, 0, cols, 50)).toEqual([
+      expect.objectContaining({
+        target: expect.objectContaining({ kind: "agy", count: 2, slotStart: 0 }),
+        logicalFirstRow: 0,
+        row: 0,
+        startCell: 0,
+        endCell: cols,
+      }),
+    ]);
+    expect(terminalImagePreviewTargetSegmentsAtBufferRow(buffer, 1, cols, 50)).toEqual([
+      expect.objectContaining({
+        target: expect.objectContaining({ kind: "agy", count: 2, slotStart: 0 }),
+        logicalFirstRow: 0,
+        row: 1,
+        startCell: 0,
+        endCell: label.length - cols,
+      }),
+    ]);
+  });
 });
 
 describe("useTerminalImagePreview", () => {
@@ -328,6 +393,259 @@ describe("useTerminalImagePreview", () => {
     links[1].hover(new MouseEvent("mousemove", { clientX: 10, clientY: 10 }));
     expect((URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]).toBe(second);
 
+    preview.dispose();
+    f.cleanup();
+  });
+
+  it("previews one AGY group as an ordered image grid", () => {
+    const f = makeFakeTerm([{ text: "" }], 80);
+    const preview = useTerminalImagePreview({ term: f.term, sessionId: () => "s" });
+    const first = new Blob(["first"], { type: "image/png" });
+    const second = new Blob(["second"], { type: "image/png" });
+
+    terminalImagePreviewBus.queue(first, "first.png", "s");
+    terminalImagePreviewBus.queue(second, "second.png", "s");
+    f.setRows([{ text: "2 image(s) (ctrl+o to expand)  (ctrl+r to remove)" }], 80);
+    f.parse();
+
+    const links = f.linksAt(1);
+    expect(links).toHaveLength(1);
+    links[0].hover(new MouseEvent("mousemove", { clientX: 10, clientY: 10 }));
+    expect(Array.from(f.term.element!.querySelectorAll("img"), (image) => image.alt)).toEqual([
+      "first.png",
+      "second.png",
+    ]);
+    expect((URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls.map(([file]) => file)).toEqual([
+      first,
+      second,
+    ]);
+
+    preview.dispose();
+    f.cleanup();
+  });
+
+  it("closes an AGY group preview when one queued image is cancelled", () => {
+    const f = makeFakeTerm([{ text: "" }], 80);
+    const preview = useTerminalImagePreview({ term: f.term, sessionId: () => "s" });
+    const firstID = terminalImagePreviewBus.queue(
+      new Blob(["first"], { type: "image/png" }),
+      "first.png",
+      "s",
+    );
+    const secondID = terminalImagePreviewBus.queue(
+      new Blob(["second"], { type: "image/png" }),
+      "second.png",
+      "s",
+    );
+    f.setRows([{ text: "2 image(s) (open)  (remove)" }], 80);
+    f.parse();
+    f.linksAt(1)[0].hover(new MouseEvent("mousemove", { clientX: 10, clientY: 10 }));
+
+    terminalImagePreviewBus.cancel(secondID, "s");
+
+    expect(f.term.element?.querySelector(".atterm-image-hover")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(f.linksAt(1)).toEqual([]);
+
+    terminalImagePreviewBus.cancel(firstID, "s");
+    preview.dispose();
+    f.cleanup();
+  });
+
+  it("reanchors an AGY group when its presentation hints change", () => {
+    const f = makeFakeTerm([{ text: "" }], 80);
+    const preview = useTerminalImagePreview({ term: f.term, sessionId: () => "s" });
+    const first = new Blob(["first"], { type: "image/png" });
+    const second = new Blob(["second"], { type: "image/png" });
+
+    terminalImagePreviewBus.queue(first, "first.png", "s");
+    terminalImagePreviewBus.queue(second, "second.png", "s");
+    f.setRows([{ text: "2 image(s) (ctrl+o to expand)  (ctrl+r to remove) explain" }], 80);
+    f.parse();
+    f.markers[0].dispose();
+    f.markers[1].dispose();
+
+    f.setRows([{ text: "2 image(s) (ctrl+o to collapse)  (backspace to delete) explain" }], 80);
+    f.parse();
+
+    expect(f.markers).toHaveLength(4);
+    const links = f.linksAt(1);
+    expect(links).toHaveLength(1);
+    links[0].hover(new MouseEvent("mousemove", { clientX: 10, clientY: 10 }));
+    expect(Array.from(f.term.element!.querySelectorAll("img"), (image) => image.alt)).toEqual([
+      "first.png",
+      "second.png",
+    ]);
+
+    preview.dispose();
+    f.cleanup();
+  });
+
+  it("extends an AGY group when another image is pasted", () => {
+    const f = makeFakeTerm([{ text: "" }], 80);
+    const preview = useTerminalImagePreview({ term: f.term, sessionId: () => "s" });
+    const first = new Blob(["first"], { type: "image/png" });
+    const second = new Blob(["second"], { type: "image/png" });
+
+    terminalImagePreviewBus.queue(first, "first.png", "s");
+    f.setRows([{ text: "1 image(s) (open)  (remove)" }], 80);
+    f.parse();
+
+    terminalImagePreviewBus.queue(second, "second.png", "s");
+    f.setRows([{ text: "2 image(s) (open)  (remove)" }], 80);
+    f.parse();
+
+    const links = f.linksAt(1);
+    expect(links).toHaveLength(1);
+    links[0].hover(new MouseEvent("mousemove", { clientX: 10, clientY: 10 }));
+    expect(Array.from(f.term.element!.querySelectorAll("img"), (image) => image.alt)).toEqual([
+      "first.png",
+      "second.png",
+    ]);
+
+    preview.dispose();
+    f.cleanup();
+  });
+
+  it("keeps classic history occurrences independent from earlier AGY slots", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const f = makeFakeTerm([{ text: "" }], 100);
+    const preview = useTerminalImagePreview({ term: f.term, sessionId: () => "s" });
+    const agyFirst = new Blob(["agy-first"], { type: "image/png" });
+    const agySecond = new Blob(["agy-second"], { type: "image/png" });
+    const classic = new Blob(["classic"], { type: "image/png" });
+    const text = "2 image(s) (open)  (remove) [Image #1] explain";
+
+    terminalImagePreviewBus.queue(agyFirst, "agy-first.png", "s");
+    terminalImagePreviewBus.queue(agySecond, "agy-second.png", "s");
+    terminalImagePreviewBus.queue(classic, "classic.png", "s");
+    f.setRows([{ text }], 100);
+    f.parse();
+
+    expect(preview.resolveHistoryImage(text, 2_000, 0)).toEqual({
+      file: classic,
+      name: "classic.png",
+    });
+
+    now.mockRestore();
+    preview.dispose();
+    f.cleanup();
+  });
+
+  it("resolves one submitted AGY group for only its earliest following history item", () => {
+    const now = vi.spyOn(Date, "now");
+    const f = makeFakeTerm([{ text: "" }], 100);
+    const preview = useTerminalImagePreview({ term: f.term, sessionId: () => "s" });
+    const image = new Blob(["agy"], { type: "image/png" });
+
+    now.mockReturnValue(1_000);
+    terminalImagePreviewBus.queue(image, "agy.png", "s");
+    f.setRows([{ text: "1 media attached (clipboard, 3 B, image/png)  (ctrl+o to expand)" }], 100);
+    f.parse();
+
+    now.mockReturnValue(1_500);
+    preview.noteInput("\r");
+
+    expect(preview.resolveHistoryAttachments([
+      { text: "later without an image", submitted_at_unix_ms: 2_500 },
+      { text: "what is this", submitted_at_unix_ms: 1_600 },
+    ])).toEqual([
+      [],
+      [{ file: image, name: "agy.png" }],
+    ]);
+
+    now.mockRestore();
+    preview.dispose();
+    f.cleanup();
+  });
+
+  it("retains a submitted AGY group for history after its terminal marker expires", () => {
+    const now = vi.spyOn(Date, "now");
+    const f = makeFakeTerm([{ text: "" }], 100);
+    const preview = useTerminalImagePreview({ term: f.term, sessionId: () => "s" });
+    const image = new Blob(["agy"], { type: "image/png" });
+
+    now.mockReturnValue(1_000);
+    terminalImagePreviewBus.queue(image, "agy.png", "s");
+    f.setRows([{ text: "1 media attached (clipboard, 3 B, image/png)  (ctrl+o to expand)" }], 100);
+    f.parse();
+    now.mockReturnValue(1_500);
+    preview.noteInput("\r");
+    f.markers[0].dispose();
+    now.mockReturnValue(10_000);
+    f.setRows([{ text: "" }], 100);
+    f.parse();
+
+    expect(preview.resolveHistoryAttachments([
+      { text: "what is this", submitted_at_unix_ms: 1_600 },
+    ])).toEqual([[{ file: image, name: "agy.png" }]]);
+
+    now.mockRestore();
+    preview.dispose();
+    f.cleanup();
+  });
+
+  it("does not expose a partial AGY group in history after one image is cancelled", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const f = makeFakeTerm([{ text: "" }], 100);
+    const preview = useTerminalImagePreview({ term: f.term, sessionId: () => "s" });
+    terminalImagePreviewBus.queue(new Blob(["first"], { type: "image/png" }), "first.png", "s");
+    const secondID = terminalImagePreviewBus.queue(
+      new Blob(["second"], { type: "image/png" }),
+      "second.png",
+      "s",
+    );
+    f.setRows([{ text: "2 image(s) (open)  (remove)" }], 100);
+    f.parse();
+    preview.noteInput("\r");
+
+    terminalImagePreviewBus.cancel(secondID, "s");
+
+    expect(preview.resolveHistoryAttachments([
+      { text: "inspect", submitted_at_unix_ms: 1_100 },
+    ])).toEqual([[]]);
+
+    now.mockRestore();
+    preview.dispose();
+    f.cleanup();
+  });
+
+  it("keeps consecutive AGY submissions separate across an intervening text-only history item", () => {
+    const now = vi.spyOn(Date, "now");
+    const f = makeFakeTerm([{ text: "" }, { text: "" }], 100);
+    const preview = useTerminalImagePreview({ term: f.term, sessionId: () => "s" });
+    const first = new Blob(["first"], { type: "image/png" });
+    const second = new Blob(["second"], { type: "image/png" });
+
+    now.mockReturnValue(1_000);
+    terminalImagePreviewBus.queue(first, "first.png", "s");
+    f.setRows([{ text: "1 image(s) (open)  (remove)" }, { text: "" }], 100);
+    f.parse();
+    now.mockReturnValue(1_100);
+    preview.noteInput("\r");
+
+    f.setCursorY(1);
+    now.mockReturnValue(2_000);
+    terminalImagePreviewBus.queue(second, "second.png", "s");
+    f.setRows([
+      { text: "1 image(s) (open)  (remove)" },
+      { text: "1 media attached (clipboard, 6 B, image/png)  (ctrl+o to expand)" },
+    ], 100);
+    f.parse();
+    now.mockReturnValue(2_100);
+    preview.noteInput("\r");
+
+    expect(preview.resolveHistoryAttachments([
+      { text: "second image", submitted_at_unix_ms: 2_200 },
+      { text: "text only", submitted_at_unix_ms: 1_500 },
+      { text: "first image", submitted_at_unix_ms: 1_200 },
+    ])).toEqual([
+      [{ file: second, name: "second.png" }],
+      [],
+      [{ file: first, name: "first.png" }],
+    ]);
+
+    now.mockRestore();
     preview.dispose();
     f.cleanup();
   });

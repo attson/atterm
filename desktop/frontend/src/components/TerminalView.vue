@@ -7,7 +7,7 @@ import { FitAddon } from "xterm-addon-fit";
 import { WebglAddon } from "xterm-addon-webgl";
 import { SearchAddon } from "xterm-addon-search";
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
-import { SessionConnection, SessionInputHistoryError, type ConnectionHandlers, type DirectFallbackReason, type SessionFSConnection, type SessionInputHistoryResult, type SessionRouteDiagnostics, type Status } from "../lib/connection";
+import { SessionConnection, SessionInputHistoryError, type ConnectionHandlers, type DirectFallbackReason, type SessionFSConnection, type SessionInputHistoryItem, type SessionInputHistoryResult, type SessionRouteDiagnostics, type Status } from "../lib/connection";
 import { PeerSessionConnection } from "../lib/peerSessionConnection";
 import type { Endpoint } from "../lib/api";
 import type { TerminalAppearance } from "../lib/types";
@@ -690,6 +690,11 @@ function resolveInputHistoryImage(
   occurrence: number,
 ): SessionHistoryImagePreview | null {
   return imagePreviewDisposer?.resolveHistoryImage(text, submittedAtUnixMS, occurrence) ?? null;
+}
+function resolveInputHistoryAttachments(
+  items: readonly SessionInputHistoryItem[],
+): SessionHistoryImagePreview[][] {
+  return imagePreviewDisposer?.resolveHistoryAttachments(items) ?? items.map(() => []);
 }
 let cachedHomeDir = "";
 const menuRevealPath = computed(() => {
@@ -2933,7 +2938,10 @@ function ensureConnection(): SessionConnection | PeerSessionConnection | null {
       }),
     );
   }
-  terminalInputSender.setTarget((text) => conn?.sendInput(text));
+  terminalInputSender.setTarget((text) => {
+    imagePreviewDisposer?.noteInput(text);
+    conn?.sendInput(text);
+  });
   pluginSessionConnections?.set(props.sessionId, conn);
   // Register a driver-side input sender for this session so plugins
   // (Quick Input) can pipe text through this same driver connection.
@@ -3641,6 +3649,7 @@ watch(
         :error="inputHistoryError"
         :clipboard="clipboardWriter"
         :resolve-image="resolveInputHistoryImage"
+        :resolve-attachments="resolveInputHistoryAttachments"
         @close="closeInputHistory"
         @retry="loadInputHistory"
       />

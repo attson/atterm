@@ -661,13 +661,18 @@ template bar 同属终端工具面，不是 Settings 表单控件：
 ## 终端图片占位符 hover 预览
 
 共享 `TerminalView.vue` 对当前客户端发起的图片粘贴保留进程内预览，并在终端里的
-`[Image #N]` 占位符上提供 hover 缩略图。该映射是 client-local、session-scoped 的
+`[Image #N]` 占位符或 AGY `<count> image(s) (...)  (...)` / `<count> media attached (...)  (...)`
+分组标签上提供 hover 缩略图。
+该映射是 client-local、session-scoped 的
 短期 UI 状态：不进协议、不上传 relay、不持久化，刷新、重新 attach 或换设备后不恢复。
 
 - 不能按占位符文本或编号做全局匹配；编号可在后续输入行从 1 重新开始。每张图片必须
   绑定到粘贴发生时的 xterm logical-line marker，以及该逻辑行内的 occurrence。
 - 一行连续粘贴多张图片时按粘贴顺序对应多个 occurrence；发送返回 `false` 或抛错时必须
   取消预留，不能让失败图片误绑到后续占位符。
+- AGY 一个分组标签按 count 占连续多个图片槽位；只有同一 marker 行上的整组图片都存在时
+  才显示预览，任一成员取消、淘汰或缺失时整组保持普通文本。多图按粘贴顺序放入有界网格，
+  一个标签只生成一个 link；括号内展开/删除提示不参与重锚签名，避免提示变化导致丢绑定。
 - resize/reflow 后按 marker 当前行重新计算物理 row/cell range，不能缓存旧坐标。
 - tooltip 命中必须在 terminal `mousemove` capture 路径上复用 xterm renderer 的 mouse
   service 计算实时 cell 坐标（DOM 几何只作兼容回退）；xterm link provider 可以继续提供
@@ -679,8 +684,10 @@ template bar 同属终端工具面，不是 Settings 表单控件：
   只按 `[Image #N]` 文本/编号全局搜索，也不能无限保留已离开 scrollback 的 marker。
 - 已成功绑定完整输入签名的 Blob 可在 marker 退休后继续留在同一份 32 张 / 64 MiB 有界
   session cache，供输入历史 hover/focus 使用；取消、未绑定图片、容量淘汰和组件卸载仍要
-  删除缓存。历史映射按首个图片占位符起的签名 + occurrence + 不晚于提交时间的最近入队
-  图片匹配；歧义、跨 session、换设备或已淘汰时保留普通占位符文本。
+  删除缓存。`[Image #N]` 按首个图片占位符起的签名 + classic occurrence + 不晚于提交时间的
+  最近入队图片匹配。AGY 只有在用户 Enter 时整组仍完整绑定才可转入 history-only 状态，并按
+  本地 group id 与提交时间一次性分配给最早的后续历史项；超出窗口、歧义、组员缺失、跨
+  session、换设备或已淘汰时不显示附件入口，不能回退到最近图片。
 - 终端与历史预览都只在 hover/focus 时创建 object URL；leave/blur、切换目标、link dispose
   或组件卸载时释放。历史面板不能长期持有缓存返回的 Blob，显示前必须重新确认该图片仍在
   有界 cache 中。
@@ -690,6 +697,8 @@ template bar 同属终端工具面，不是 Settings 表单控件：
   查询上述有界缓存，同时写入 `text/plain` 与带内联图片的 `text/html`。不得缓存一份
   额外的历史图片副本，也不得用远程 URL 代替原图。原图缺失或富文本剪贴板不可用时明确
   提示，并让用户显式选择“仅复制文本”，不能把只有占位符的复制误报为图文复制成功。
+  AGY 历史附件入口不伪装成正文占位符，本期复制仍保持原始历史文本，不把附件隐式插入
+  HTML 或改变再次粘贴的顺序语义。
 - AT Term 只将带 `data-atterm-input-history="1"` 标记的剪贴板 HTML 识别为历史图文，
   严格校验结构、图片 MIME、大小与数量；仅接受内联 PNG/JPEG/GIF/WebP，禁止请求外部
   图片或执行 HTML。粘贴时先校验 driver、attached 和 full 权限，再按顺序走原有文本

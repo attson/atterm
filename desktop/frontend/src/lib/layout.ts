@@ -46,6 +46,25 @@ export function transitionLayout(
   colRatio: number,
   rowRatio: number,
 ): TransitionResult {
+  // If the current layout already has an empty slot (e.g. a pane's shell exited,
+  // recovery left a slot unfilled, or a previous split failed), fill it instead
+  // of expanding the layout and stranding existing empty panes. Prefer the
+  // active pane if it is itself empty; otherwise pick the lowest-index empty slot.
+  const emptyIdx =
+    panes[activeIdx]?.sessionId === null
+      ? activeIdx
+      : panes.findIndex((p) => p.sessionId === null);
+  if (emptyIdx !== -1) {
+    return {
+      layout: current,
+      panes: panes.map((p) => ({ ...p })),
+      activePaneIdx: emptyIdx,
+      newPaneIdx: emptyIdx,
+      colRatio,
+      rowRatio,
+    };
+  }
+
   if (current === "single") {
     // Direction matters here: it picks vertical vs horizontal layout.
     const nextLayout: LayoutKind = dir === "vertical" ? "vertical" : "horizontal";
@@ -90,24 +109,13 @@ export function transitionLayout(
     };
   }
 
-  // grid2x2: fill lowest-idx empty slot, or noop if full.
-  const emptyIdx = panes.findIndex((p) => p.sessionId === null);
-  if (emptyIdx === -1) {
-    return {
-      layout: "grid2x2",
-      panes: panes.map((p) => ({ ...p })),
-      activePaneIdx: activeIdx,
-      newPaneIdx: -1,
-      noop: true,
-      colRatio,
-      rowRatio,
-    };
-  }
+  // grid2x2 with no empty slots: layout is full.
   return {
     layout: "grid2x2",
     panes: panes.map((p) => ({ ...p })),
-    activePaneIdx: emptyIdx,
-    newPaneIdx: emptyIdx,
+    activePaneIdx: activeIdx,
+    newPaneIdx: -1,
+    noop: true,
     colRatio,
     rowRatio,
   };

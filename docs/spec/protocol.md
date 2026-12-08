@@ -183,7 +183,7 @@ payload = 4 字节：`cols` (u16 BE) | `rows` (u16 BE)。
 - `cols` / `rows` 是 PTY 当前真实尺寸；viewer 把自己的 xterm `term.resize(cols, rows)` 锁到这个值（不跑 FitAddon）
 - `task_state` 是任务状态：`idle` / `running` / `waiting_input` / `completed` / `failed` / `disconnected` / `closed`
 - `current_command` / `command_started_at` / `command_ended_at` / `command_duration_ms` / `command_exit_code` 来自 OSC 133 命令生命周期；`command_exit_code` 只在命令结束后出现，`0` 表示 completed，非 0 表示 failed
-- `last_output_at` 是 relay 最近判定为真实活动的 session OUT 字节的 unix 秒时间戳。PTY resize 后 grace 窗口内的 SIGWINCH/TUI 重绘仍作为 OUT 正常传输和保存，但不刷新该字段，也不靠启发式改变 `task_state`；silence heuristic 产生的 `waiting_input` 收到不足恢复阈值的光标/spinner 微重绘时同样不刷新，只有输出在既有 burst 窗口达到恢复阈值并回到 `running` 才恢复活动记账。成功接受的 IN、AI hook 进入 `running` 或 OSC 133 命令边界也会恢复正常活动记账
+- `last_output_at` 是 relay 最近判定为真实活动的 session OUT 字节的 unix 秒时间戳。PTY resize 后 grace 窗口内的 SIGWINCH/TUI 重绘仍作为 OUT 正常传输和保存，但不刷新该字段，也不靠启发式改变 `task_state`；silence heuristic 产生的 `waiting_input` 收到单次输出 burst 时只建立内部候选，不刷新该字段，即使一次整屏重绘已经超过字节阈值也一样。只有输出在两个独立的一秒活动窗口分别达到恢复阈值、确认持续活动并回到 `running` 后才恢复活动记账；候选会在 resize、状态切换或静默超时后清除。成功接受的独立 Enter/Return、AI hook 进入 `running` 或 OSC 133 命令边界会直接恢复运行，随后真实 OUT 正常记账；普通按键、bracketed paste 内容和被拒绝的 IN 不会绕过候选确认
 - `type` 是 session workload 分类：`shell` / `ai` / `test` / `build` / `deploy`；relay 在 OSC 133 `C` 时按命令 base name 计算（详见 `internal/session/classify.go`），并应用 sticky-non-shell 语义——一旦升过 non-shell 就不会再退回 `shell`
 - `summary` 是上一条命令的 ANSI-stripped 尾部输出 + 抽取的错误行；只在 OSC 133 `D` 事件触发时刷新（recent_output ≤ 4 KiB；error_lines 仅在 `command_exit_code != 0` 时填充，最多 5 行）。subscriber 应当显示 `summary.error_lines[0]` 作为失败任务一行错误摘要。详细生成规则见 `internal/session/summary.go`
 

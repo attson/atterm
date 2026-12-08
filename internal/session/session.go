@@ -110,13 +110,12 @@ type Session struct {
 	silenceThresholdMS   int64
 	silenceDetectEnabled bool
 
-	// silenceRestoreBytes accumulates len(data) seen on OUT while we are
-	// in heuristic waiting_input. Restoring to running only triggers once
-	// the accumulator passes silenceRestoreByteThreshold — without this,
-	// tiny cursor-blink / spinner redraws emitted by TUIs (claude, codex,
-	// etc.) keep flipping waiting_input back to running every few seconds
-	// and the sidebar visibly oscillates. Reset on any non-restore state
-	// transition (Close, OSC 133, external UpdateMeta).
+	// silenceRestoreBytes accumulates len(data) seen on OUT while we are in
+	// heuristic waiting_input. One threshold-sized burst only establishes a
+	// candidate; a second burst in a later activity window restores running.
+	// This keeps both tiny cursor blinks and one large full-screen repaint from
+	// flipping an idle TUI back to running. Reset on any non-restore state
+	// transition (Close, resize, OSC 133, hook or external UpdateMeta).
 	//
 	// silenceRestoreStartedMono bounds that accumulator to the same
 	// silenceActivityBurstWindow the running-side accumulator uses. Without
@@ -125,6 +124,7 @@ type Session struct {
 	// restoring running, which the silence timer then flips straight back.
 	silenceRestoreBytes         int64
 	silenceRestoreStartedMono   time.Time
+	silenceRestoreCandidateMono time.Time
 	silenceRestoreByteThreshold int64
 	silenceActivityBytes        int64
 	silenceActivityStartedMono  time.Time
@@ -780,6 +780,7 @@ func (s *Session) UpdateSize(cols, rows uint16) {
 	if cols > 0 && rows > 0 {
 		// SIGWINCH may follow even when the dimensions are unchanged.
 		s.lastResizeMono = time.Now()
+		s.resetSilenceRestoreLocked()
 	}
 	metaCopy := s.meta
 	driverID := s.driverClientID
@@ -1253,8 +1254,9 @@ func (s *Session) updateTerminalState(data []byte) bool {
 	}
 
 	// Silence heuristic: output arriving while we were heuristic-waiting
-	// restores running, BUT only once we've accumulated enough output to
-	// be confident this isn't just a TUI cursor blink / spinner redraw.
+	// restores running only after two threshold-sized bursts in separate
+	// activity windows. A single full-screen repaint can be several KB, so a
+	// byte threshold alone is not evidence that a new turn started.
 	// AttentionAt is intentionally NOT rolled back (2026-06-07 spec §6).
 	// Existing keyword-based waiting_input is left alone because
 	// waitingFromSilence == false.
@@ -1286,10 +1288,10 @@ func (s *Session) updateTerminalState(data []byte) bool {
 	} else if !restoredFromSilence {
 		s.noteRunningSilenceActivityLocked(data, now)
 	}
-	// A silence-derived waiting session remains inactive until enough output
-	// arrives inside the restore window to prove this is more than a cursor or
-	// spinner repaint. Keep its public activity clock stable for those tiny
-	// redraws so list-only clients do not render the row as "now" again.
+	// A silence-derived waiting session remains inactive until sustained output
+	// completes both restore stages. Keep its public activity clock stable while
+	// only a candidate exists so list-only clients do not render the row as
+	// "now" after an idle TUI repaint.
 	listActivityDue := false
 	meaningfulActivity := !inResizeGrace &&
 		!(s.waitingFromSilence && s.meta.TaskState == proto.TaskStateWaitingInput)
@@ -1630,6 +1632,12 @@ func (s *Session) removeSubscriber(sub *Subscriber) {
 // agent reader pulls from it.
 func (s *Session) Inbound() <-chan proto.Frame { return s.inbound }
 
+func isStandaloneSubmitInput(data []byte) bool {
+	return bytes.Equal(data, []byte{'\r'}) ||
+		bytes.Equal(data, []byte{'\n'}) ||
+		bytes.Equal(data, []byte{'\r', '\n'})
+}
+
 // SendInbound enqueues a client-originated frame for the agent.
 // Returns false if the queue is full (caller may drop or disconnect the client).
 func (s *Session) SendInbound(f proto.Frame) bool {
@@ -1640,6 +1648,20 @@ func (s *Session) SendInbound(f proto.Frame) bool {
 		select {
 		case s.inbound <- f:
 			s.lastResizeMono = time.Time{}
+			submitRestored := false
+			var metaHook func()
+			if isStandaloneSubmitInput(f.Payload) && s.waitingFromSilence &&
+				s.meta.TaskState == proto.TaskStateWaitingInput {
+				prev := s.meta.TaskState
+				s.meta.TaskState = proto.TaskStateRunning
+				s.waitingFromSilence = false
+				s.resetSilenceRestoreLocked()
+				s.markSilenceActivityLocked(time.Now())
+				s.rescheduleSilenceTimerLocked()
+				s.fireTaskStateLocked(prev, proto.TaskStateRunning, TaskMeta{})
+				submitRestored = true
+				metaHook = s.onMetaChanged
+			}
 			onInput := s.onInput
 			echoInputHook := s.onEchoConfirmedInput
 			var confirmedInputs []string
@@ -1647,6 +1669,12 @@ func (s *Session) SendInbound(f proto.Frame) bool {
 				confirmedInputs = s.echoInput.observeInput(f.Payload, s.altScreen)
 			}
 			s.mu.Unlock()
+			if submitRestored {
+				s.broadcastCurrentMeta()
+				if metaHook != nil {
+					metaHook()
+				}
+			}
 			if onInput != nil {
 				onInput()
 			}

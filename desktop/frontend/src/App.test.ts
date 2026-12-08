@@ -1183,6 +1183,7 @@ describe("split new pane cwd inheritance", () => {
       .mockResolvedValueOnce({ session_id: "local-1" })
       .mockResolvedValueOnce({ session_id: "local-2" }),
     tabBarStub: any = true,
+    paneGridStub: any = true,
   ) {
     __setBindingsForTest({
       GetTaskSidebarCollapsed: vi.fn().mockResolvedValue(false),
@@ -1231,7 +1232,7 @@ describe("split new pane cwd inheritance", () => {
           TranslatePanelHost: true,
           ShortcutHints: true,
           TaskSidebar: true,
-          PaneGrid: true,
+          PaneGrid: paneGridStub,
         },
       },
     });
@@ -1280,6 +1281,72 @@ describe("split new pane cwd inheritance", () => {
     expect(newSessionMock).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/work/repo" }));
     const request = newSessionMock.mock.calls.at(-1)?.[0] as Record<string, unknown>;
     expect(request).not.toHaveProperty("profile_id");
+  });
+
+  it("Ctrl+N fills the empty right pane in a vertical split instead of expanding to grid2x2", async () => {
+    const newSessionMock = vi.fn()
+      .mockResolvedValueOnce({ session_id: "local-1" })
+      .mockResolvedValueOnce({ session_id: "local-2" })
+      .mockResolvedValueOnce({ session_id: "local-3" });
+    const paneGridStub = {
+      props: ["tab"],
+      emits: ["set-active-pane"],
+      template: `
+        <div
+          data-testid="pane-grid"
+          :data-layout="tab.layout"
+          :data-active-pane="tab.activePaneIdx"
+          :data-panes="tab.panes.map((p) => p.sessionId ?? 'empty').join(',')"
+        >
+          <button data-testid="focus-left" @click="$emit('set-active-pane', 0)">left</button>
+        </div>
+      `,
+    };
+    const { wrapper } = await mountAppWithActiveLocalCwd(newSessionMock, true, paneGridStub);
+
+    // 1. Split single -> vertical [local-1, local-2].
+    dispatchModKey("n", "KeyN");
+    await flushPromises();
+    const grid = wrapper.get('[data-testid="pane-grid"]');
+    expect(grid.attributes("data-layout")).toBe("vertical");
+    expect(grid.attributes("data-panes")).toBe("local-1,local-2");
+
+    // 2. Confirm both sessions on LIST_RESP, then have local-2 exit so right pane becomes empty.
+    const local1Info = {
+      id: "local-1",
+      command: "/bin/zsh",
+      cwd: "/work/repo",
+      title: "repo",
+      cols: 80,
+      rows: 24,
+      started_at: 1,
+      host_id: "local-host",
+      host: "local",
+      user: "attson",
+    };
+    const local2Info = { ...local1Info, id: "local-2" };
+    FakeLocalListWebSocket.instances[0].emitSessions([local1Info, local2Info]);
+    await flushPromises();
+    FakeLocalListWebSocket.instances[0].emitSessions([local1Info]);
+    await flushPromises();
+
+    // Focus back on left pane (matches screenshot: left pane active, right pane empty).
+    await wrapper.get('[data-testid="focus-left"]').trigger("click");
+    await flushPromises();
+    expect(grid.attributes("data-layout")).toBe("vertical");
+    expect(grid.attributes("data-active-pane")).toBe("0");
+    expect(grid.attributes("data-panes")).toBe("local-1,empty");
+
+    // 3. Press Ctrl+N: must fill the empty right pane and stay vertical.
+    newSessionMock.mockClear();
+    dispatchModKey("n", "KeyN");
+    await flushPromises();
+
+    expect(newSessionMock).toHaveBeenCalledTimes(1);
+    expect(newSessionMock).toHaveBeenCalledWith(expect.objectContaining({ cwd: "/work/repo" }));
+    expect(grid.attributes("data-layout")).toBe("vertical");
+    expect(grid.attributes("data-active-pane")).toBe("1");
+    expect(grid.attributes("data-panes")).toBe("local-1,local-3");
   });
 
   it("Ctrl+Shift+N starts the new horizontal local pane in the active local pane cwd", async () => {

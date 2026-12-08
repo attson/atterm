@@ -37,9 +37,47 @@ describe("transitionLayout", () => {
       expect(r.newPaneIdx).toBe(1);
       expect(r.activePaneIdx).toBe(1);
     });
+
+    it("empty single pane → fills slot 0 without splitting", () => {
+      const r = transitionLayout("single", [E], 0, "vertical", 0.3, 0.7);
+      expect(r.layout).toBe("single");
+      expect(r.panes).toHaveLength(1);
+      expect(r.panes[0].sessionId).toBeNull();
+      expect(r.newPaneIdx).toBe(0);
+      expect(r.activePaneIdx).toBe(0);
+      expect(r.colRatio).toBe(0.3);
+      expect(r.rowRatio).toBe(0.7);
+      expect(r.noop).toBeFalsy();
+    });
   });
 
   describe("from vertical (direction-agnostic)", () => {
+    it("active=left + right empty → stays vertical and fills right slot (idx 1)", () => {
+      const r = transitionLayout("vertical", [P("a"), E], 0, "vertical", 0.35, 0.65);
+      expect(r.layout).toBe("vertical");
+      expect(r.panes.map((p) => p.sessionId)).toEqual(["a", null]);
+      expect(r.newPaneIdx).toBe(1);
+      expect(r.activePaneIdx).toBe(1);
+      expect(r.colRatio).toBe(0.35);
+      expect(r.rowRatio).toBe(0.65);
+      expect(r.noop).toBeFalsy();
+    });
+
+    it("active=right + left empty → stays vertical and fills left slot (idx 0)", () => {
+      const r = transitionLayout("vertical", [E, P("b")], 1, "horizontal", D, D);
+      expect(r.layout).toBe("vertical");
+      expect(r.panes.map((p) => p.sessionId)).toEqual([null, "b"]);
+      expect(r.newPaneIdx).toBe(0);
+      expect(r.activePaneIdx).toBe(0);
+    });
+
+    it("both empty + active=right → prefers active empty slot (idx 1)", () => {
+      const r = transitionLayout("vertical", [E, E], 1, "vertical", D, D);
+      expect(r.layout).toBe("vertical");
+      expect(r.newPaneIdx).toBe(1);
+      expect(r.activePaneIdx).toBe(1);
+    });
+
     it("active=left + vertical → grid2x2, new at idx 2 (BL)", () => {
       const r = transitionLayout("vertical", [P("a"), P("b")], 0, "vertical", D, D);
       expect(r.layout).toBe("grid2x2");
@@ -65,6 +103,22 @@ describe("transitionLayout", () => {
   });
 
   describe("from horizontal (direction-agnostic)", () => {
+    it("active=top + bottom empty → stays horizontal and fills bottom slot (idx 1)", () => {
+      const r = transitionLayout("horizontal", [P("a"), E], 0, "vertical", D, D);
+      expect(r.layout).toBe("horizontal");
+      expect(r.panes.map((p) => p.sessionId)).toEqual(["a", null]);
+      expect(r.newPaneIdx).toBe(1);
+      expect(r.activePaneIdx).toBe(1);
+    });
+
+    it("active=bottom + top empty → stays horizontal and fills top slot (idx 0)", () => {
+      const r = transitionLayout("horizontal", [E, P("b")], 1, "horizontal", D, D);
+      expect(r.layout).toBe("horizontal");
+      expect(r.panes.map((p) => p.sessionId)).toEqual([null, "b"]);
+      expect(r.newPaneIdx).toBe(0);
+      expect(r.activePaneIdx).toBe(0);
+    });
+
     it("active=top → grid2x2 [TL=top, BL=bottom], new at TR=1", () => {
       const r = transitionLayout("horizontal", [P("a"), P("b")], 0, "vertical", D, D);
       expect(r.layout).toBe("grid2x2");
@@ -118,7 +172,7 @@ describe("transitionLayout", () => {
       expect(r.panes[2].sessionId).toBeNull(); // still empty, caller fills
     });
 
-    it("with multiple empty slots → fill the lowest", () => {
+    it("with multiple empty slots and filled active → fill the lowest", () => {
       const r = transitionLayout(
         "grid2x2",
         [P("a"), E, E, P("d")],
@@ -128,6 +182,19 @@ describe("transitionLayout", () => {
         D,
       );
       expect(r.newPaneIdx).toBe(1);
+    });
+
+    it("with multiple empty slots and active on empty slot → fill active empty slot", () => {
+      const r = transitionLayout(
+        "grid2x2",
+        [P("a"), E, E, P("d")],
+        2,
+        "vertical",
+        D,
+        D,
+      );
+      expect(r.newPaneIdx).toBe(2);
+      expect(r.activePaneIdx).toBe(2);
     });
   });
 });

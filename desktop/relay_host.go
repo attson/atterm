@@ -665,6 +665,13 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 			cwd = home
 		}
 	}
+	initialAISessionID := req.InitialAISessionID
+	if req.AIKind == "agy" && initialAISessionID != "" {
+		if err := validateAgyRestoreConversation(initialAISessionID, cwd); err != nil {
+			logWarn("recovery", "reject agy resume sid=%s cwd=%q: %v", initialAISessionID, cwd, err)
+			initialAISessionID = ""
+		}
+	}
 	cols, rows := req.Cols, req.Rows
 	if cols == 0 {
 		cols = 80
@@ -1173,8 +1180,8 @@ func (h *relayHost) NewSession(ctx context.Context, req NewSessionReq) (uuid.UUI
 	if req.AIKind != "" {
 		if sess, ok := h.server.Registry().Get(id); ok {
 			sidCopy := id
-			resumeArgv := computeResumeArgs(req.AIKind, req.InitialAISessionID, req.InitialAICommandLine)
-			startResolveGeneration(sess, req.AIKind, cwd, req.InitialAISessionID, resumeArgv != nil, false)
+			resumeArgv := computeResumeArgs(req.AIKind, initialAISessionID, req.InitialAICommandLine)
+			startResolveGeneration(sess, req.AIKind, cwd, initialAISessionID, resumeArgv != nil, false)
 			if resumeArgv != nil {
 				line := strings.Join(resumeArgv, " ") + "\n"
 				ptyCopy := pty

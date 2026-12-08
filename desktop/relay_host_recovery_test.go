@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -128,6 +129,94 @@ func TestRelayHost_NewSession_RestoredCodexSIDCannotBeOverwrittenByHeuristic(t *
 		t.Fatal("restored Codex SID started heuristic resolver")
 	case got := <-events:
 		t.Fatalf("restored Codex SID was overwritten by %+v", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestRelayHost_NewSession_RestoredAgyRejectsWorkspaceMismatch(t *testing.T) {
+	dataDir := t.TempDir()
+	cwd := t.TempDir()
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", dataDir)
+	const agySID = "93577449-00b9-425f-84ef-9973b0f3224c"
+	seedAgyConversationSummary(t, dataDir, agySID, `["file:///project-b"]`)
+
+	h := newTestRelayHost(t)
+	type event struct{ kind, sid string }
+	events := make(chan event, 2)
+	h.aiSidCallback = func(_ uuid.UUID, kind, sid string) {
+		events <- event{kind: kind, sid: sid}
+	}
+	resolverStarted := make(chan string, 1)
+	h.startSniffFn = func(ctx context.Context, _ *session.Session, _ string, kind string, _ int, _ func(string)) {
+		resolverStarted <- kind
+		<-ctx.Done()
+	}
+
+	id, err := h.NewSession(context.Background(), NewSessionReq{
+		Command:            "/bin/sh",
+		Cwd:                cwd,
+		Cols:               80,
+		Rows:               24,
+		AIKind:             "agy",
+		InitialAISessionID: agySID,
+		Recovered:          true,
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if got := receiveAIEvent(t, events); got != (event{kind: "agy", sid: ""}) {
+		t.Fatalf("rejected recovery event = %+v, want empty AGY SID", got)
+	}
+	if got := receiveAIEvent(t, resolverStarted); got != "agy" {
+		t.Fatalf("resolver kind = %q, want agy", got)
+	}
+	if got, ok := h.ResolveAgySession(agySID); ok || got != uuid.Nil {
+		t.Fatalf("ResolveAgySession(rejected) = %s, %v, want nil, false", got, ok)
+	}
+	if _, ok := h.server.Registry().Get(id); !ok {
+		t.Fatal("workspace mismatch should keep the restored shell session alive")
+	}
+}
+
+func TestRelayHost_NewSession_RestoredAgyAcceptsMatchingWorkspace(t *testing.T) {
+	dataDir := t.TempDir()
+	cwd := t.TempDir()
+	t.Setenv("ANTIGRAVITY_APP_DATA_DIR", dataDir)
+	const agySID = "93577449-00b9-425f-84ef-9973b0f3224c"
+	seedAgyConversationSummary(t, dataDir, agySID, fmt.Sprintf(`["file://%s"]`, cwd))
+
+	h := newTestRelayHost(t)
+	type event struct{ kind, sid string }
+	events := make(chan event, 2)
+	h.aiSidCallback = func(_ uuid.UUID, kind, sid string) {
+		events <- event{kind: kind, sid: sid}
+	}
+	resolverStarted := make(chan string, 1)
+	h.startSniffFn = func(_ context.Context, _ *session.Session, _ string, kind string, _ int, _ func(string)) {
+		resolverStarted <- kind
+	}
+
+	id, err := h.NewSession(context.Background(), NewSessionReq{
+		Command:            "/bin/sh",
+		Cwd:                cwd,
+		Cols:               80,
+		Rows:               24,
+		AIKind:             "agy",
+		InitialAISessionID: agySID,
+		Recovered:          true,
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if got := receiveAIEvent(t, events); got != (event{kind: "agy", sid: agySID}) {
+		t.Fatalf("accepted recovery event = %+v, want AGY SID %s", got, agySID)
+	}
+	if got, ok := h.ResolveAgySession(agySID); !ok || got != id {
+		t.Fatalf("ResolveAgySession(accepted) = %s, %v, want %s, true", got, ok, id)
+	}
+	select {
+	case got := <-resolverStarted:
+		t.Fatalf("matching restored AGY SID started heuristic resolver %q", got)
 	case <-time.After(100 * time.Millisecond):
 	}
 }

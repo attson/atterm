@@ -10,7 +10,9 @@ const MAX_LOGICAL_ROWS = 50;
 const MAX_CACHED_IMAGES = 32;
 const MAX_CACHED_BYTES = 64 * 1024 * 1024;
 const PENDING_REANCHOR_MS = 5_000;
+const HISTORY_SUBMISSION_WINDOW_MS = 30_000;
 const IMAGE_PLACEHOLDER_RE = /\[Image #\d+\]/g;
+const AGY_IMAGE_GROUP_RE = /\b([1-9]\d*) (?:image\(s\)|media attached) \([^()\r\n]*\)  \([^()\r\n]*\)/g;
 
 export interface ImagePlaceholderMatch {
   start: number;
@@ -21,6 +23,23 @@ export interface ImagePlaceholderMatch {
 export interface ImagePlaceholderSegment {
   match: ImagePlaceholderMatch;
   occurrence: number;
+  logicalFirstRow: number;
+  row: number;
+  startCell: number;
+  endCell: number;
+}
+
+export interface TerminalImagePreviewTarget {
+  kind: "classic" | "agy";
+  start: number;
+  end: number;
+  text: string;
+  count: number;
+  slotStart: number;
+}
+
+export interface TerminalImagePreviewTargetSegment {
+  target: TerminalImagePreviewTarget;
   logicalFirstRow: number;
   row: number;
   startCell: number;
@@ -39,6 +58,41 @@ export function detectImagePlaceholders(text: string): ImagePlaceholderMatch[] {
     });
   }
   return matches;
+}
+
+export function detectTerminalImagePreviewTargets(text: string): TerminalImagePreviewTarget[] {
+  const candidates: Omit<TerminalImagePreviewTarget, "slotStart">[] =
+    detectImagePlaceholders(text).map((match) => ({
+      ...match,
+      kind: "classic",
+      count: 1,
+    }));
+
+  AGY_IMAGE_GROUP_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = AGY_IMAGE_GROUP_RE.exec(text)) !== null) {
+    const count = Number(match[1]);
+    if (!Number.isSafeInteger(count) || count < 1 || count > MAX_CACHED_IMAGES) continue;
+    candidates.push({
+      kind: "agy",
+      start: match.index,
+      end: match.index + match[0].length,
+      text: match[0],
+      count,
+    });
+  }
+
+  candidates.sort((a, b) => a.start - b.start || b.end - a.end);
+  const targets: TerminalImagePreviewTarget[] = [];
+  let slotStart = 0;
+  let occupiedUntil = -1;
+  for (const candidate of candidates) {
+    if (candidate.start < occupiedUntil) continue;
+    targets.push({ ...candidate, slotStart });
+    slotStart += candidate.count;
+    occupiedUntil = candidate.end;
+  }
+  return targets;
 }
 
 function logicalFirstRow(buffer: BufferLike, row: number, maxRows: number): number {
@@ -88,15 +142,55 @@ export function imagePlaceholderSegmentsAtBufferRow(
   return segments;
 }
 
+export function terminalImagePreviewTargetSegmentsAtBufferRow(
+  buffer: BufferLike,
+  row: number,
+  cols: number,
+  maxRows: number,
+): TerminalImagePreviewTargetSegment[] {
+  const firstRow = logicalFirstRow(buffer, row, maxRows);
+  const mapped = mapWrappedLogicalLine(buffer, firstRow, cols, maxRows);
+  const wantedRelativeRow = row - firstRow;
+  const segments: TerminalImagePreviewTargetSegment[] = [];
+
+  for (const target of detectTerminalImagePreviewTargets(mapped.text)) {
+    let start = target.start;
+    while (start < target.end) {
+      const relativeRow = mapped.cellY[start];
+      if (relativeRow === undefined) break;
+      let end = start + 1;
+      while (end < target.end && mapped.cellY[end] === relativeRow) end++;
+      if (relativeRow === wantedRelativeRow) {
+        segments.push({
+          target,
+          logicalFirstRow: firstRow,
+          row,
+          startCell: mapped.cellStart[start],
+          endCell: mapped.cellEnd[end - 1],
+        });
+      }
+      start = end;
+    }
+  }
+
+  return segments;
+}
+
 interface CachedImage {
   id: string;
   file: Blob;
   name: string;
   marker: IMarker | null;
   occurrence: number;
+  historyOccurrence: number;
   bound: boolean;
+  targetKind: TerminalImagePreviewTarget["kind"] | "";
   queuedAt: number;
-  lineSignature: string;
+  terminalSignature: string;
+  historySignature: string;
+  agyGroupID: string;
+  agyGroupCount: number;
+  agySubmittedAt: number;
   lastLine: number;
   reanchorUntil: number;
 }
@@ -111,7 +205,16 @@ export interface SessionHistoryImagePreview {
   name: string;
 }
 
+export interface SessionHistoryImageItem {
+  text: string;
+  submitted_at_unix_ms: number;
+}
+
 export interface TerminalImagePreviewController extends IDisposable {
+  noteInput(data: string): void;
+  resolveHistoryAttachments(
+    items: readonly SessionHistoryImageItem[],
+  ): SessionHistoryImagePreview[][];
   resolveHistoryImage(
     text: string,
     submittedAtUnixMS: number,
@@ -131,15 +234,41 @@ interface XtermMouseInternals {
   };
 }
 
-function placeholdersOnLogicalLine(
+function targetsOnLogicalLine(
   buffer: IBuffer,
   firstRow: number,
   cols: number,
-): ImagePlaceholderMatch[] {
+): TerminalImagePreviewTarget[] {
   if (firstRow < 0 || firstRow >= buffer.length) return [];
-  return detectImagePlaceholders(
+  return detectTerminalImagePreviewTargets(
     mapWrappedLogicalLine(buffer as unknown as BufferLike, firstRow, cols, MAX_LOGICAL_ROWS).text,
   );
+}
+
+function targetSlotCount(targets: TerminalImagePreviewTarget[]): number {
+  const last = targets[targets.length - 1];
+  return last ? last.slotStart + last.count : 0;
+}
+
+function targetAtSlot(
+  targets: TerminalImagePreviewTarget[],
+  slot: number,
+): TerminalImagePreviewTarget | null {
+  return targets.find((target) =>
+    slot >= target.slotStart && slot < target.slotStart + target.count,
+  ) ?? null;
+}
+
+function classicOccurrenceForTarget(
+  targets: TerminalImagePreviewTarget[],
+  wanted: TerminalImagePreviewTarget,
+): number {
+  let occurrence = 0;
+  for (const target of targets) {
+    if (target === wanted) return target.kind === "classic" ? occurrence : -1;
+    if (target.kind === "classic") occurrence++;
+  }
+  return -1;
 }
 
 function logicalLineText(buffer: IBuffer, firstRow: number, cols: number): string {
@@ -157,77 +286,143 @@ function imageLineSignature(text: string): string {
   return first ? text.slice(first.start).trimEnd() : "";
 }
 
+function terminalLineSignature(text: string): string {
+  const targets = detectTerminalImagePreviewTargets(text);
+  const first = targets[0];
+  if (!first) return "";
+
+  let signature = "";
+  let cursor = first.start;
+  for (const target of targets) {
+    if (target.start < cursor) continue;
+    signature += text.slice(cursor, target.start);
+    signature += target.kind === "agy"
+      ? `[atterm-agy-images:${target.count}]`
+      : target.text;
+    cursor = target.end;
+  }
+  return (signature + text.slice(cursor)).trimEnd();
+}
+
 export function useTerminalImagePreview(
   deps: UseTerminalImagePreviewDeps,
 ): TerminalImagePreviewController {
   const { term, sessionId } = deps;
   let entries: CachedImage[] = [];
   let disposed = false;
-  let hoverEntryID = "";
-  let hoverURL = "";
+  let hoverKey = "";
+  let hoverEntryIDs: string[] = [];
+  let hoverURLs: string[] = [];
   let hoverElement: HTMLDivElement | null = null;
+  let nextAgyGroupID = 1;
 
-  function hideHover(entryID?: string): void {
-    if (entryID && hoverEntryID !== entryID) return;
+  function hideHover(key?: string): void {
+    if (key && hoverKey !== key) return;
     hoverElement?.remove();
     hoverElement = null;
-    if (hoverURL) URL.revokeObjectURL(hoverURL);
-    hoverURL = "";
-    hoverEntryID = "";
+    for (const url of hoverURLs) URL.revokeObjectURL(url);
+    hoverURLs = [];
+    hoverEntryIDs = [];
+    hoverKey = "";
   }
 
-  function showHover(entry: CachedImage, event: MouseEvent): void {
+  function showHover(group: CachedImage[], key: string, event: MouseEvent): void {
     hideHover();
     const host = term.element;
-    if (!host) return;
+    if (!host || !group.length) return;
 
-    let url: string;
+    const urls: string[] = [];
     try {
-      url = URL.createObjectURL(entry.file);
+      for (const entry of group) urls.push(URL.createObjectURL(entry.file));
     } catch {
+      for (const url of urls) URL.revokeObjectURL(url);
       return;
     }
 
     const tooltip = document.createElement("div");
     tooltip.className = "xterm-hover atterm-image-hover";
     tooltip.setAttribute("role", "tooltip");
+    const multiple = group.length > 1;
     Object.assign(tooltip.style, {
       position: "absolute",
       zIndex: "30",
-      maxWidth: "min(320px, calc(100% - 16px))",
-      maxHeight: "260px",
+      maxWidth: multiple ? "min(560px, calc(100% - 16px))" : "min(320px, calc(100% - 16px))",
+      maxHeight: multiple ? "min(420px, calc(100% - 16px))" : "260px",
       padding: "6px",
       border: "1px solid rgba(255, 255, 255, 0.2)",
       borderRadius: "6px",
       background: "rgba(18, 18, 20, 0.96)",
       boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
+      overflow: "hidden",
       pointerEvents: "none",
     });
-    const image = document.createElement("img");
-    image.src = url;
-    image.alt = entry.name;
-    Object.assign(image.style, {
-      display: "block",
-      maxWidth: "300px",
-      maxHeight: "240px",
-      objectFit: "contain",
+
+    const imageHost = multiple ? document.createElement("div") : tooltip;
+    if (multiple) {
+      const cols = Math.min(6, Math.ceil(Math.sqrt(group.length)));
+      const rows = Math.ceil(group.length / cols);
+      const hostRect = host.getBoundingClientRect();
+      const availableWidth = Math.max(1, Math.min(540, (hostRect.width || 560) - 28));
+      const availableHeight = Math.max(1, Math.min(400, (hostRect.height || 420) - 28));
+      const horizontalGap = cols > 1
+        ? Math.floor((availableWidth - cols) / (cols - 1))
+        : 6;
+      const verticalGap = rows > 1
+        ? Math.floor((availableHeight - rows) / (rows - 1))
+        : 6;
+      const gap = Math.max(0, Math.min(6, horizontalGap, verticalGap));
+      const tileWidth = Math.max(1, Math.floor((availableWidth - (cols - 1) * gap) / cols));
+      const tileHeight = Math.max(1, Math.floor((availableHeight - (rows - 1) * gap) / rows));
+      Object.assign(imageHost.style, {
+        display: "grid",
+        gridTemplateColumns: `repeat(${cols}, ${tileWidth}px)`,
+        gridAutoRows: `${tileHeight}px`,
+        gap: `${gap}px`,
+      });
+      tooltip.appendChild(imageHost);
+    }
+
+    group.forEach((entry, index) => {
+      const image = document.createElement("img");
+      image.src = urls[index];
+      image.alt = entry.name;
+      Object.assign(image.style, {
+        display: "block",
+        width: multiple ? "100%" : "auto",
+        height: multiple ? "100%" : "auto",
+        maxWidth: multiple ? "none" : "300px",
+        maxHeight: multiple ? "none" : "240px",
+        objectFit: "contain",
+      });
+      imageHost.appendChild(image);
     });
-    tooltip.appendChild(image);
 
     const rect = host.getBoundingClientRect();
-    const left = Math.max(8, Math.min(event.clientX - rect.left + 12, Math.max(8, rect.width - 320)));
-    const top = Math.max(8, Math.min(event.clientY - rect.top + 12, Math.max(8, rect.height - 260)));
+    host.appendChild(tooltip);
+    const tooltipRect = tooltip.getBoundingClientRect();
+    const fallbackWidth = multiple ? 560 : 320;
+    const fallbackHeight = multiple ? 420 : 260;
+    const width = Math.min(tooltipRect.width || fallbackWidth, Math.max(0, rect.width - 16));
+    const height = Math.min(tooltipRect.height || fallbackHeight, Math.max(0, rect.height - 16));
+    const left = Math.max(8, Math.min(
+      event.clientX - rect.left + 12,
+      Math.max(8, rect.width - width - 8),
+    ));
+    const top = Math.max(8, Math.min(
+      event.clientY - rect.top + 12,
+      Math.max(8, rect.height - height - 8),
+    ));
     tooltip.style.left = `${left}px`;
     tooltip.style.top = `${top}px`;
-    host.appendChild(tooltip);
-    hoverEntryID = entry.id;
-    hoverURL = url;
+    hoverKey = key;
+    hoverEntryIDs = group.map((entry) => entry.id);
+    hoverURLs = urls;
     hoverElement = tooltip;
   }
 
   function removeEntry(entry: CachedImage, disposeMarker: boolean): void {
     entries = entries.filter((candidate) => candidate !== entry);
-    hideHover(entry.id);
+    if (hoverEntryIDs.includes(entry.id)) hideHover();
     const marker = entry.marker;
     entry.marker = null;
     if (disposeMarker && marker && !marker.isDisposed) marker.dispose();
@@ -268,8 +463,34 @@ export function useTerminalImagePreview(
     return true;
   }
 
+  function syncAgyGroup(
+    entry: CachedImage,
+    target: TerminalImagePreviewTarget,
+    firstRow: number,
+  ): void {
+    if (target.kind !== "agy") return;
+    const slotEnd = target.slotStart + target.count;
+    const peers = entries.filter((candidate) => {
+      const marker = candidate.marker;
+      return marker !== null
+        && !marker.isDisposed
+        && marker.line === firstRow
+        && candidate.occurrence >= target.slotStart
+        && candidate.occurrence < slotEnd;
+    });
+    const groupID = entry.agyGroupID
+      || peers.find((candidate) => candidate.agyGroupID)?.agyGroupID
+      || `agy-${nextAgyGroupID++}`;
+    for (const peer of peers) {
+      peer.agyGroupID = groupID;
+      peer.agyGroupCount = target.count;
+    }
+    entry.agyGroupID = groupID;
+    entry.agyGroupCount = target.count;
+  }
+
   function findRedrawnLine(buffer: IBuffer, entry: CachedImage): number | null {
-    if (!entry.lineSignature) return null;
+    if (!entry.terminalSignature) return null;
     const rows = Math.max(1, term.rows);
     const start = Math.max(0, Math.min(buffer.viewportY, entry.lastLine) - rows);
     const end = Math.min(
@@ -281,8 +502,8 @@ export function useTerminalImagePreview(
     for (let row = start; row <= end; row++) {
       const line = buffer.getLine(row);
       if (!line || line.isWrapped) continue;
-      const signature = imageLineSignature(logicalLineText(buffer, row, term.cols));
-      if (signature !== entry.lineSignature) continue;
+      const signature = terminalLineSignature(logicalLineText(buffer, row, term.cols));
+      if (signature !== entry.terminalSignature) continue;
       const distance = Math.abs(row - entry.lastLine);
       if (distance < bestDistance) {
         best = row;
@@ -302,7 +523,10 @@ export function useTerminalImagePreview(
       let marker = entry.marker;
       if (!marker || marker.isDisposed || marker.line < 0) {
         if (Date.now() > entry.reanchorUntil) {
-          if (entry.bound && entry.lineSignature) {
+          if (entry.bound && (
+            (entry.targetKind === "classic" && entry.historySignature)
+            || (entry.targetKind === "agy" && entry.agySubmittedAt > 0)
+          )) {
             retireTerminalBinding(entry);
           } else {
             removeEntry(entry, false);
@@ -322,17 +546,26 @@ export function useTerminalImagePreview(
         marker.line,
         MAX_LOGICAL_ROWS,
       );
-      const matches = placeholdersOnLogicalLine(buffer, firstRow, term.cols);
-      if (!entry.bound && entry.occurrence < matches.length) {
+      const targets = targetsOnLogicalLine(buffer, firstRow, term.cols);
+      const target = targetAtSlot(targets, entry.occurrence);
+      if (!entry.bound && target) {
         entry.bound = true;
+        entry.targetKind = target.kind;
+        entry.historyOccurrence = classicOccurrenceForTarget(targets, target);
+        syncAgyGroup(entry, target, firstRow);
       }
       if (entry.bound) {
-        if (entry.occurrence < matches.length) {
-          // While the user keeps typing after the placeholder, evolve the
-          // signature so it represents the complete line that will be
-          // submitted and redrawn into history.
+        if (target && target.kind === entry.targetKind) {
+          // Keep the complete visible input signature current so a full-screen
+          // TUI can redraw the target without losing its local Blob binding.
           entry.lastLine = firstRow;
-          entry.lineSignature = imageLineSignature(logicalLineText(buffer, firstRow, term.cols));
+          const text = logicalLineText(buffer, firstRow, term.cols);
+          entry.terminalSignature = terminalLineSignature(text);
+          entry.historySignature = entry.targetKind === "classic"
+            ? imageLineSignature(text)
+            : "";
+          entry.historyOccurrence = classicOccurrenceForTarget(targets, target);
+          syncAgyGroup(entry, target, firstRow);
           continue;
         }
 
@@ -361,8 +594,13 @@ export function useTerminalImagePreview(
     for (const entry of [...entries]) {
       const marker = entry.marker;
       if (!entry.bound || !marker || marker.isDisposed) continue;
-      if (entry.occurrence >= placeholdersOnLogicalLine(buffer, marker.line, term.cols).length) {
-        if (entry.lineSignature) {
+      const target = targetAtSlot(
+        targetsOnLogicalLine(buffer, marker.line, term.cols),
+        entry.occurrence,
+      );
+      if (!target || target.kind !== entry.targetKind) {
+        if ((entry.targetKind === "classic" && entry.historySignature)
+          || (entry.targetKind === "agy" && entry.agySubmittedAt > 0)) {
           retireTerminalBinding(entry);
         } else {
           removeEntry(entry, true);
@@ -372,7 +610,7 @@ export function useTerminalImagePreview(
 
     const cursorRow = buffer.baseY + buffer.cursorY;
     const firstRow = logicalFirstRow(buffer as unknown as BufferLike, cursorRow, MAX_LOGICAL_ROWS);
-    const existingCount = placeholdersOnLogicalLine(buffer, firstRow, term.cols).length;
+    const existingCount = targetSlotCount(targetsOnLogicalLine(buffer, firstRow, term.cols));
     const reservedCount = entries.filter((entry) =>
       !entry.bound
       && entry.marker !== null
@@ -386,9 +624,15 @@ export function useTerminalImagePreview(
       name,
       marker: null,
       occurrence: existingCount + reservedCount,
+      historyOccurrence: -1,
       bound: false,
+      targetKind: "",
       queuedAt: Date.now(),
-      lineSignature: "",
+      terminalSignature: "",
+      historySignature: "",
+      agyGroupID: "",
+      agyGroupCount: 0,
+      agySubmittedAt: 0,
       lastLine: firstRow,
       reanchorUntil: Date.now() + PENDING_REANCHOR_MS,
     };
@@ -398,25 +642,56 @@ export function useTerminalImagePreview(
     refreshBindings();
   }
 
-  function entryAtCell(bufferRow: number, col: number): CachedImage | null {
+  interface PreviewHit {
+    entries: CachedImage[];
+    key: string;
+  }
+
+  function entriesForSegment(
+    segment: TerminalImagePreviewTargetSegment,
+  ): CachedImage[] | null {
+    const group: CachedImage[] = [];
+    const firstSlot = segment.target.slotStart;
+    const endSlot = firstSlot + segment.target.count;
+    for (let slot = firstSlot; slot < endSlot; slot++) {
+      const entry = entries.find((candidate) => {
+        const marker = candidate.marker;
+        return candidate.bound
+          && candidate.targetKind === segment.target.kind
+          && marker !== null
+          && !marker.isDisposed
+          && marker.line === segment.logicalFirstRow
+          && candidate.occurrence === slot;
+      });
+      if (!entry) return null;
+      group.push(entry);
+    }
+    return group;
+  }
+
+  function previewHitForSegment(
+    segment: TerminalImagePreviewTargetSegment,
+  ): PreviewHit | null {
+    const group = entriesForSegment(segment);
+    if (!group) return null;
+    return {
+      entries: group,
+      key: group.map((entry) => entry.id).join("\u0000"),
+    };
+  }
+
+  function previewAtCell(bufferRow: number, col: number): PreviewHit | null {
     const buffer = term.buffer.active;
     if (buffer.type !== "normal") return null;
-    const segments = imagePlaceholderSegmentsAtBufferRow(
+    const segments = terminalImagePreviewTargetSegmentsAtBufferRow(
       buffer as unknown as BufferLike,
       bufferRow,
       term.cols,
       MAX_LOGICAL_ROWS,
     ).filter((segment) => col >= segment.startCell && col < segment.endCell);
     for (const segment of segments) {
-      const entry = entries.find((candidate) => {
-        const marker = candidate.marker;
-        return candidate.bound
-          && marker !== null
-          && !marker.isDisposed
-          && marker.line === segment.logicalFirstRow
-          && candidate.occurrence === segment.occurrence;
-      });
-      if (entry) return entry;
+      const hit = previewHitForSegment(segment);
+      if (hit) return hit;
     }
     return null;
   }
@@ -445,12 +720,12 @@ export function useTerminalImagePreview(
       hideHover();
       return;
     }
-    const entry = entryAtCell(term.buffer.active.viewportY + hit.row, hit.col);
-    if (!entry) {
+    const preview = previewAtCell(term.buffer.active.viewportY + hit.row, hit.col);
+    if (!preview) {
       hideHover();
       return;
     }
-    if (hoverEntryID !== entry.id) showHover(entry, event);
+    if (hoverKey !== preview.key) showHover(preview.entries, preview.key, event);
   }
 
   function onTerminalMouseLeave(): void {
@@ -469,8 +744,9 @@ export function useTerminalImagePreview(
     let ambiguous = false;
     for (const entry of entries) {
       if (!entry.bound
-        || entry.lineSignature !== signature
-        || entry.occurrence !== occurrence
+        || entry.targetKind !== "classic"
+        || entry.historySignature !== signature
+        || entry.historyOccurrence !== occurrence
         || entry.queuedAt > submittedAtUnixMS) {
         continue;
       }
@@ -483,6 +759,71 @@ export function useTerminalImagePreview(
     }
     if (!best || ambiguous) return null;
     return { file: best.file, name: best.name };
+  }
+
+  function noteInput(data: string): void {
+    if (!/[\r\n]/.test(data)) return;
+    const submittedAt = Date.now();
+    const groups = new Map<string, CachedImage[]>();
+    for (const entry of entries) {
+      if (!entry.bound
+        || entry.targetKind !== "agy"
+        || !entry.agyGroupID
+        || entry.agySubmittedAt > 0) {
+        continue;
+      }
+      const group = groups.get(entry.agyGroupID) ?? [];
+      group.push(entry);
+      groups.set(entry.agyGroupID, group);
+    }
+    for (const group of groups.values()) {
+      const count = group[0]?.agyGroupCount ?? 0;
+      if (count < 1 || group.length !== count) continue;
+      group.sort((a, b) => a.occurrence - b.occurrence);
+      for (const entry of group) entry.agySubmittedAt = submittedAt;
+    }
+  }
+
+  function resolveHistoryAttachments(
+    items: readonly SessionHistoryImageItem[],
+  ): SessionHistoryImagePreview[][] {
+    const resolved = items.map(() => [] as SessionHistoryImagePreview[]);
+    const groups = new Map<string, CachedImage[]>();
+    for (const entry of entries) {
+      if (entry.targetKind !== "agy" || !entry.agyGroupID || entry.agySubmittedAt <= 0) continue;
+      const group = groups.get(entry.agyGroupID) ?? [];
+      group.push(entry);
+      groups.set(entry.agyGroupID, group);
+    }
+
+    const submissions = new Map<number, CachedImage[]>();
+    for (const group of groups.values()) {
+      const count = group[0]?.agyGroupCount ?? 0;
+      if (count < 1 || group.length !== count) continue;
+      group.sort((a, b) => a.occurrence - b.occurrence);
+      const submittedAt = group[0].agySubmittedAt;
+      if (!group.every((entry) => entry.agySubmittedAt === submittedAt)) continue;
+      const batch = submissions.get(submittedAt) ?? [];
+      batch.push(...group);
+      submissions.set(submittedAt, batch);
+    }
+
+    const orderedItems = items
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => a.item.submitted_at_unix_ms - b.item.submitted_at_unix_ms);
+    const claimed = new Set<number>();
+    for (const [submittedAt, batch] of [...submissions.entries()].sort((a, b) => a[0] - b[0])) {
+      const match = orderedItems.find(({ item, index }) => {
+        const delta = item.submitted_at_unix_ms - submittedAt;
+        return !claimed.has(index) && delta >= 0 && delta <= HISTORY_SUBMISSION_WINDOW_MS;
+      });
+      if (!match) continue;
+      claimed.add(match.index);
+      resolved[match.index] = batch
+        .sort((a, b) => a.occurrence - b.occurrence)
+        .map(({ file, name }) => ({ file, name }));
+    }
+    return resolved;
   }
 
   const offPaste = terminalImagePreviewBus.on((event) => {
@@ -509,38 +850,35 @@ export function useTerminalImagePreview(
         return;
       }
       const row = y - 1;
-      const segments = imagePlaceholderSegmentsAtBufferRow(
+      const segments = terminalImagePreviewTargetSegmentsAtBufferRow(
         buffer as unknown as BufferLike,
         row,
         term.cols,
         MAX_LOGICAL_ROWS,
       );
-      const links = entries.flatMap((entry) => {
-        const marker = entry.marker;
-        if (!entry.bound || !marker || marker.isDisposed) return [];
-        return segments
-          .filter((segment) =>
-            segment.logicalFirstRow === marker.line
-            && segment.occurrence === entry.occurrence,
-          )
-          .map((segment) => ({
-            range: {
-              start: { x: segment.startCell + 1, y },
-              end: { x: segment.endCell, y },
-            },
-            text: segment.match.text,
-            decorations: { underline: true, pointerCursor: true },
-            activate() {},
-            hover(event: MouseEvent) { showHover(entry, event); },
-            leave() { hideHover(entry.id); },
-            dispose() { hideHover(entry.id); },
-          }));
+      const links = segments.flatMap((segment) => {
+        const hit = previewHitForSegment(segment);
+        if (!hit) return [];
+        return [{
+          range: {
+            start: { x: segment.startCell + 1, y },
+            end: { x: segment.endCell, y },
+          },
+          text: segment.target.text,
+          decorations: { underline: true, pointerCursor: true },
+          activate() {},
+          hover(event: MouseEvent) { showHover(hit.entries, hit.key, event); },
+          leave() { hideHover(hit.key); },
+          dispose() { hideHover(hit.key); },
+        }];
       });
       callback(links.length ? links : undefined);
     },
   });
 
   return {
+    noteInput,
+    resolveHistoryAttachments,
     resolveHistoryImage,
     dispose() {
       if (disposed) return;

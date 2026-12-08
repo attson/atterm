@@ -102,6 +102,12 @@ describe("TerminalView submitted input history", () => {
     expect(source).toContain(':resolve-image="resolveInputHistoryImage"');
   });
 
+  test("records user submissions and resolves AGY history attachments through the pane cache", () => {
+    expect(source).toMatch(/terminalInputSender\.setTarget[\s\S]*?imagePreviewDisposer\?\.noteInput\(text\)[\s\S]*?conn\?\.sendInput\(text\)/);
+    expect(source).toMatch(/resolveInputHistoryAttachments[\s\S]*?imagePreviewDisposer\?\.resolveHistoryAttachments/);
+    expect(source).toContain(':resolve-attachments="resolveInputHistoryAttachments"');
+  });
+
   test("loads local history through the platform bridge and remote history through the live connection", () => {
     expect(source).toMatch(/props\.isLocalSession[\s\S]*?platform\.sessions\.getInputHistory/);
     expect(source).toMatch(/conn instanceof SessionConnection[\s\S]*?conn\.requestInputHistory\(\)/);
@@ -226,7 +232,7 @@ describe("TerminalView async mount lifecycle", () => {
     );
     expect(source).toContain("createDeferredInputSender");
     expect(source).toMatch(/focusCoalescer\s*=\s*createFocusReportCoalescer\(\{ send: terminalInputSender\.send \}\)/);
-    expect(source).toMatch(/terminalInputSender\.setTarget\(\(text\) => conn\?\.sendInput\(text\)\)/);
+    expect(source).toMatch(/terminalInputSender\.setTarget\(\(text\) => \{[\s\S]*?imagePreviewDisposer\?\.noteInput\(text\);[\s\S]*?conn\?\.sendInput\(text\);[\s\S]*?\}\)/);
   });
 
   test("checks liveness inside ensureTerm after each async dependency", () => {

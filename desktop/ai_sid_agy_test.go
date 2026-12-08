@@ -97,6 +97,42 @@ func TestAgyBindingLifecycle(t *testing.T) {
 	}
 }
 
+func TestValidateAgyConversationWorkspaceRejectsMismatchedCwd(t *testing.T) {
+	dataDir := t.TempDir()
+	const sid = "93577449-00b9-425f-84ef-9973b0f3224c"
+	seedAgyConversationSummary(t, dataDir, sid, `["file:///project-b"]`)
+
+	if err := validateAgyConversationWorkspace(dataDir, sid, "/project-a"); err == nil {
+		t.Fatal("mismatched AGY conversation workspace was accepted")
+	}
+}
+
+func TestValidateAgyConversationWorkspaceRejectsMissingMetadata(t *testing.T) {
+	const sid = "93577449-00b9-425f-84ef-9973b0f3224c"
+	if err := validateAgyConversationWorkspace(t.TempDir(), sid, "/project-a"); err == nil {
+		t.Fatal("missing AGY conversation metadata was accepted")
+	}
+}
+
+func seedAgyConversationSummary(t *testing.T, dataDir, sid, workspaceURIs string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "conversation_summaries.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE conversation_summaries (
+		conversation_id TEXT PRIMARY KEY,
+		workspace_uris TEXT DEFAULT ''
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?, ?)`,
+		sid, workspaceURIs); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestFindAgyCandidatesAndReadTitle(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "agy-test-*")
 	if err != nil {

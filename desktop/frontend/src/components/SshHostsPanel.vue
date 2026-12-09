@@ -135,6 +135,7 @@ const filteredHosts = computed(() => {
   const searching = query.value.trim() !== "";
   return hosts.value.filter((h) => {
     if (searching) return matchesSSHHost(h, query.value);
+    if (selectedGroupPath.value.length === 0) return true;
     if (h.group_path?.length) return sameGroupPath(h.group_path, selectedGroupPath.value);
     return hostHasAllTags(h.tags, selectedGroupPath.value);
   }).sort((a, b) => (b.last_used_at ?? 0) - (a.last_used_at ?? 0));

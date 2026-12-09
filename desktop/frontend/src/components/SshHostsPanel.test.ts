@@ -412,7 +412,7 @@ describe("SshHostsPanel 分组层级", () => {
     ]);
   });
 
-  it("只显示当前层子分组和直属主机，支持逐级返回和同名子分组隔离", async () => {
+  it("根目录显示全部主机，分组内只显示当前层直属主机并隔离同名子分组", async () => {
     const host = (id: string, group_path: string[]) => ({ id, alias: id, host: "localhost", user: "root", auth_kind: "password", group_path });
     listSSHHosts.mockResolvedValue([
       host("root", []), host("parent", ["公司"]), host("nested", ["公司", "Jumps"]),
@@ -421,7 +421,7 @@ describe("SshHostsPanel 分组层级", () => {
     const wrapper = mount(SshHostsPanel);
     await flushPromises();
     const cards = () => wrapper.findAll('[data-test^="ssh-host-card-"]').map((c) => c.find(".card-label").text());
-    expect(cards()).toEqual(["root"]);
+    expect(cards()).toEqual(["root", "parent", "nested", "deep", "other"]);
     expect(wrapper.find('[data-test="ssh-tag-filter-Jumps"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="ssh-tag-filter-公司"] .group-count').text()).toBe("3 hosts");
     await wrapper.find('[data-test="ssh-tag-filter-公司"]').trigger("click");

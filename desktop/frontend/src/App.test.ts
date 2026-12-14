@@ -1282,7 +1282,7 @@ describe("split new pane cwd inheritance", () => {
 
   const sshPaneGridStub = {
     props: ["tab", "sshConnectionFor"],
-    emits: ["ssh-accept"],
+    emits: ["ssh-accept", "drop-session"],
     computed: {
       pendingState(): any {
         const attemptId = (this as any).tab.panes[0]?.pendingSSH?.attemptId;
@@ -1301,6 +1301,11 @@ describe("split new pane cwd inheritance", () => {
           data-testid="accept-ssh-host-key"
           @click="$emit('ssh-accept', tab.panes[0].pendingSSH.attemptId)"
         >accept</button>
+        <button
+          v-if="tab.panes[0]?.pendingSSH"
+          data-testid="drop-session-on-pending"
+          @click="$emit('drop-session', { paneIdx: 0, sessionId: 'sidebar-session' })"
+        >drop</button>
       </div>
     `,
   };
@@ -1310,7 +1315,7 @@ describe("split new pane cwd inheritance", () => {
     template: `
       <button
         data-testid="connect-saved-ssh"
-        @click="$emit('connect', { hostId: 'host-1', label: 'aws', endpoint: '18.143.159.128:22' })"
+        @click="$emit('connect', { hostId: 'host-1', label: 'aws', targetHopName: 'aws', endpoint: '18.143.159.128:22' })"
       >connect</button>
     `,
   };
@@ -1354,7 +1359,9 @@ describe("split new pane cwd inheritance", () => {
   it("closes a successful SSH session that arrives after its pending tab was removed", async () => {
     const attempt = deferred<{ session_id: string }>();
     const connectSaved = vi.fn().mockReturnValue(attempt.promise);
-    const closeSession = vi.fn().mockResolvedValue(undefined);
+    const closeSession = vi.fn()
+      .mockRejectedValueOnce(new Error("temporary close failure"))
+      .mockResolvedValueOnce(undefined);
     const { wrapper } = await mountAppWithActiveLocalCwd(undefined, sshTabBarStub, sshPaneGridStub, {
       bindings: { NewSshSessionByID: connectSaved, CloseSession: closeSession },
       stubs: { SshHostsPanel: sshHostsStub },
@@ -1368,9 +1375,31 @@ describe("split new pane cwd inheritance", () => {
 
     attempt.resolve({ session_id: "late-ssh-session" });
     await flushPromises();
-    expect(closeSession).toHaveBeenCalledWith("late-ssh-session");
+    expect(closeSession).toHaveBeenCalledTimes(2);
+    expect(closeSession).toHaveBeenNthCalledWith(1, "late-ssh-session");
+    expect(closeSession).toHaveBeenNthCalledWith(2, "late-ssh-session");
     expect(wrapper.findAll('[data-testid="ssh-pane-grid"]')
       .some((grid) => grid.attributes("data-session") === "late-ssh-session")).toBe(false);
+  });
+
+  it("treats a pending SSH pane as occupied when a sidebar session is dropped onto it", async () => {
+    const attempt = deferred<{ session_id: string }>();
+    const connectSaved = vi.fn().mockReturnValue(attempt.promise);
+    const { wrapper } = await mountAppWithActiveLocalCwd(undefined, sshTabBarStub, sshPaneGridStub, {
+      bindings: { NewSshSessionByID: connectSaved },
+      stubs: { SshHostsPanel: sshHostsStub },
+    });
+
+    await wrapper.get('[data-testid="open-ssh-hosts"]').trigger("click");
+    await wrapper.get('[data-testid="connect-saved-ssh"]').trigger("click");
+    const pendingGrid = wrapper.findAll('[data-testid="ssh-pane-grid"]')
+      .find((grid) => grid.attributes("data-pending") === "aws");
+    await pendingGrid!.get('[data-testid="drop-session-on-pending"]').trigger("click");
+
+    expect(pendingGrid?.attributes("data-pending")).toBe("aws");
+    attempt.resolve({ session_id: "ssh-session-after-drop" });
+    await flushPromises();
+    expect(pendingGrid?.attributes("data-session")).toBe("ssh-session-after-drop");
   });
 
   function dispatchModKey(key: string, code: string, extra: KeyboardEventInit = {}) {

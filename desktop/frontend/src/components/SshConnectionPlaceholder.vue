@@ -26,7 +26,7 @@ const hostKeyMessage = computed(() => {
   const prompt = props.state.prompt;
   if (!prompt) return "";
   if (prompt.hopIndex === 0) return t("ssh.hostKey.direct");
-  if (prompt.hopName === props.state.label) {
+  if (prompt.hopName === props.state.targetHopName) {
     return t("ssh.hostKey.targetHop", { target: props.state.label, hop: prompt.hopIndex });
   }
   return t("ssh.hostKey.jumpHop", {

@@ -22,6 +22,8 @@ export function clampRatio(r: number): number {
 }
 
 const empty = (): Pane => ({ ...EMPTY_PANE });
+const isPaneEmpty = (pane: Pane | undefined): boolean =>
+  !!pane && pane.sessionId === null && !pane.pendingSSH;
 
 export interface TransitionResult {
   layout: LayoutKind;
@@ -51,9 +53,9 @@ export function transitionLayout(
   // of expanding the layout and stranding existing empty panes. Prefer the
   // active pane if it is itself empty; otherwise pick the lowest-index empty slot.
   const emptyIdx =
-    panes[activeIdx]?.sessionId === null
+    isPaneEmpty(panes[activeIdx])
       ? activeIdx
-      : panes.findIndex((p) => p.sessionId === null);
+      : panes.findIndex(isPaneEmpty);
   if (emptyIdx !== -1) {
     return {
       layout: current,
@@ -165,7 +167,7 @@ export function closePane(
   // grid2x2
   const next = panes.map((p, i) => (i === closeIdx ? empty() : { ...p }));
   const filledIndices = next
-    .map((p, i) => (p.sessionId !== null ? i : -1))
+    .map((p, i) => (!isPaneEmpty(p) ? i : -1))
     .filter((i) => i >= 0);
   const filled = filledIndices.length;
 

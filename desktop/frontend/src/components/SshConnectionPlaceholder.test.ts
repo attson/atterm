@@ -2,12 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import SshConnectionPlaceholder from "./SshConnectionPlaceholder.vue";
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const connecting = {
   attemptId: "a1",
   sourceKind: "saved" as const,
   label: "aws",
+  targetHopName: "aws",
   endpoint: "ubuntu@18.143.159.128:22",
   phase: "connecting" as const,
   startedAt: Date.now(),
@@ -50,6 +53,45 @@ describe("SshConnectionPlaceholder", () => {
     await wrapper.get('[data-test="ssh-connection-cancel"]').trigger("click");
     expect(wrapper.emitted("accept")).toEqual([[]]);
     expect(wrapper.emitted("cancel")).toEqual([[]]);
+  });
+
+  it("classifies alias-less destination and intermediate jump prompts by target hop name", async () => {
+    const wrapper = mount(SshConnectionPlaceholder, {
+      props: {
+        state: {
+          ...connecting,
+          label: "root@db.internal",
+          targetHopName: "db.internal",
+          phase: "confirm-host-key",
+          prompt: {
+            host: "db.internal:22",
+            fingerprint: "SHA256:target",
+            hopIndex: 2,
+            hopName: "db.internal",
+          },
+        },
+        active: true,
+      },
+    });
+
+    expect(wrapper.text()).toContain("the host you asked to connect");
+    expect(wrapper.text()).not.toContain("it is not root@db.internal itself");
+
+    await wrapper.setProps({
+      state: {
+        ...connecting,
+        label: "root@db.internal",
+        targetHopName: "db.internal",
+        phase: "confirm-host-key",
+        prompt: {
+          host: "bastion.internal:22",
+          fingerprint: "SHA256:bastion",
+          hopIndex: 1,
+          hopName: "bastion.internal",
+        },
+      },
+    });
+    expect(wrapper.text()).toContain("it is not root@db.internal itself");
   });
 
   it("shows an error with retry and source-specific edit actions", async () => {

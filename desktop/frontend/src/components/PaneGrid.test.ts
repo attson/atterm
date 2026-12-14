@@ -684,6 +684,7 @@ describe("PaneGrid pending SSH connection", () => {
           attemptId: "attempt-1",
           sourceKind: "saved" as const,
           label: "aws",
+          targetHopName: "aws",
           endpoint: "ubuntu@18.143.159.128:22",
           phase: "confirm-host-key" as const,
           startedAt: Date.now(),

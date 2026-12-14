@@ -13,6 +13,7 @@ import type { Pane } from "./types";
 
 const P = (id: string): Pane => ({ sessionId: id, remote: false });
 const E: Pane = { sessionId: null, remote: false };
+const S: Pane = { sessionId: null, remote: false, pendingSSH: { attemptId: "ssh-1", label: "db" } };
 const D = RATIO_DEFAULT;
 
 describe("transitionLayout", () => {
@@ -48,6 +49,13 @@ describe("transitionLayout", () => {
       expect(r.colRatio).toBe(0.3);
       expect(r.rowRatio).toBe(0.7);
       expect(r.noop).toBeFalsy();
+    });
+
+    it("pending SSH pane is occupied and splits instead of being overwritten", () => {
+      const r = transitionLayout("single", [S], 0, "vertical", D, D);
+      expect(r.layout).toBe("vertical");
+      expect(r.newPaneIdx).toBe(1);
+      expect(r.panes[0].pendingSSH).toEqual(S.pendingSSH);
     });
   });
 
@@ -282,6 +290,13 @@ describe("closePane", () => {
       expect(r.closeTab).toBe(true);
       expect(r.layout).toBe("single");
       expect(r.panes[0].sessionId).toBeNull();
+    });
+
+    it("keeps a pending SSH pane when the last real session closes", () => {
+      const r = closePane("grid2x2", [P("a"), S, E, E], 0, D, D);
+      expect(r.closeTab).toBeFalsy();
+      expect(r.layout).toBe("single");
+      expect(r.panes[0].pendingSSH).toEqual(S.pendingSSH);
     });
 
     it("closing the last filled (different slot) → still closeTab", () => {

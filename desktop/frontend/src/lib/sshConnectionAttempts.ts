@@ -5,13 +5,14 @@ import { parseHostKeyPrompt, type HostKeyPrompt } from "./sshHostKey";
 export type SSHConnectionPhase = "connecting" | "confirm-host-key" | "error";
 
 export type SSHConnectionSource =
-  | { kind: "saved"; hostId: string; label: string; endpoint: string }
-  | { kind: "adhoc"; request: SSHConnectReq; label: string; endpoint: string };
+  | { kind: "saved"; hostId: string; label: string; targetHopName: string; endpoint: string }
+  | { kind: "adhoc"; request: SSHConnectReq; label: string; targetHopName: string; endpoint: string };
 
 export interface SSHConnectionViewState {
   attemptId: string;
   sourceKind: SSHConnectionSource["kind"];
   label: string;
+  targetHopName: string;
   endpoint: string;
   phase: SSHConnectionPhase;
   startedAt: number;
@@ -77,6 +78,7 @@ export function createSSHConnectionAttempts(deps: SSHConnectionAttemptDeps) {
       attemptId,
       sourceKind: task.source.kind,
       label: task.source.label,
+      targetHopName: task.source.targetHopName,
       endpoint: task.source.endpoint,
       phase: "connecting",
       startedAt: previous.startedAt,
@@ -121,6 +123,7 @@ export function createSSHConnectionAttempts(deps: SSHConnectionAttemptDeps) {
       attemptId,
       sourceKind: source.kind,
       label: source.label,
+      targetHopName: source.targetHopName,
       endpoint: source.endpoint,
       phase: "connecting",
       startedAt: Date.now(),

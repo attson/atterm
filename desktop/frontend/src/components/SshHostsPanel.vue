@@ -43,7 +43,7 @@ import { TERMINAL_THEMES, terminalThemePreview } from "../lib/terminalThemes";
 import { TERMINAL_FONT_PRESETS } from "../lib/terminalFont";
 
 const emit = defineEmits<{
-  (e: "connect", intent: { hostId: string; label: string; endpoint: string }): void;
+  (e: "connect", intent: { hostId: string; label: string; targetHopName: string; endpoint: string }): void;
   (e: "close"): void;
 }>();
 const props = defineProps<{ editHostId?: string }>();
@@ -360,6 +360,7 @@ function requestConnect(target: SSHHost) {
   emit("connect", {
     hostId: target.id,
     label: hostLabel(target),
+    targetHopName: jumpLabel(target),
     endpoint: `${target.host}:${target.port || "22"}`,
   });
 }

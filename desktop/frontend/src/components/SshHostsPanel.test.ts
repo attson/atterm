@@ -143,7 +143,24 @@ describe("SshHostsPanel", () => {
     expect(wrapper.emitted("connect")?.[0]).toEqual([{
       hostId: "1",
       label: "box",
+      targetHopName: "box",
       endpoint: "h:2202",
+    }]);
+  });
+
+  it("无 alias 主机把 hostname 作为 jump-chain 目标身份", async () => {
+    listSSHHosts.mockResolvedValueOnce([
+      { id: "plain", host: "db.internal", user: "root", auth_kind: "password" },
+    ]);
+    const wrapper = mount(SshHostsPanel);
+    await flushPromises();
+    await wrapper.find('[data-test="ssh-host-card-plain"]').trigger("dblclick");
+
+    expect(wrapper.emitted("connect")?.[0]).toEqual([{
+      hostId: "plain",
+      label: "root@db.internal",
+      targetHopName: "db.internal",
+      endpoint: "db.internal:22",
     }]);
   });
 
@@ -669,6 +686,7 @@ describe("SshHostsPanel 主机右键菜单", () => {
     expect(wrapper.emitted("connect")?.[0]).toEqual([{
       hostId: "1",
       label: "box",
+      targetHopName: "box",
       endpoint: "10.0.0.1:2222",
     }]);
   });
@@ -1289,6 +1307,7 @@ describe("SshHostsPanel 代理主机与导入字段的可见性", () => {
     expect(wrapper.emitted("connect")?.[0]).toEqual([{
       hostId: "p1",
       label: PROXIED.alias,
+      targetHopName: PROXIED.alias,
       endpoint: `${PROXIED.host}:22`,
     }]);
   });
@@ -1397,6 +1416,7 @@ describe("SshHostsPanel 代理主机与导入字段的可见性", () => {
     expect(wrapper.emitted("connect")?.[0]).toEqual([{
       hostId: "n1",
       label: "plain",
+      targetHopName: "plain",
       endpoint: "10.0.0.1:22",
     }]);
   });

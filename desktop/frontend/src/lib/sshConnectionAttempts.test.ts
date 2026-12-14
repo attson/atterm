@@ -47,6 +47,7 @@ describe("SSH connection attempts", () => {
     const attemptId = attempts.start({
       kind: "adhoc",
       label: "ubuntu@aws",
+      targetHopName: "18.143.159.128",
       endpoint: "18.143.159.128:22",
       request: {
         host: "18.143.159.128",
@@ -64,6 +65,7 @@ describe("SSH connection attempts", () => {
       attemptId,
       sourceKind: "adhoc",
       label: "ubuntu@aws",
+      targetHopName: "18.143.159.128",
       endpoint: "18.143.159.128:22",
       phase: "connecting",
       startedAt: expect.any(Number),
@@ -77,7 +79,7 @@ describe("SSH connection attempts", () => {
 
   it("shows an exact host-key prompt and echoes that pair on accept", async () => {
     const { attempts, savedCalls } = setup();
-    const attemptId = attempts.start({ kind: "saved", hostId: "h1", label: "db", endpoint: "db:22" });
+    const attemptId = attempts.start({ kind: "saved", hostId: "h1", label: "db", targetHopName: "db", endpoint: "db:22" });
     savedCalls[0].result.reject({
       Host: "[10.0.0.9]:2222",
       Fingerprint: "SHA256:literal",
@@ -106,7 +108,7 @@ describe("SSH connection attempts", () => {
 
   it("moves ordinary failures to error and retry starts without host-key trust", async () => {
     const { attempts, savedCalls } = setup();
-    const attemptId = attempts.start({ kind: "saved", hostId: "h1", label: "db", endpoint: "db:22" });
+    const attemptId = attempts.start({ kind: "saved", hostId: "h1", label: "db", targetHopName: "db", endpoint: "db:22" });
     savedCalls[0].result.reject(new Error("network timeout"));
     await flush();
 
@@ -119,7 +121,7 @@ describe("SSH connection attempts", () => {
 
   it("closes a successful session that arrives after cancel", async () => {
     const { attempts, savedCalls, closeSession, onConnected } = setup();
-    const attemptId = attempts.start({ kind: "saved", hostId: "h1", label: "db", endpoint: "db:22" });
+    const attemptId = attempts.start({ kind: "saved", hostId: "h1", label: "db", targetHopName: "db", endpoint: "db:22" });
     attempts.cancel(attemptId);
     savedCalls[0].result.resolve({ session_id: "late-session" });
     await flush();
@@ -131,7 +133,7 @@ describe("SSH connection attempts", () => {
 
   it("closes an older generation that succeeds after retry", async () => {
     const { attempts, savedCalls, closeSession, onConnected } = setup();
-    const attemptId = attempts.start({ kind: "saved", hostId: "h1", label: "db", endpoint: "db:22" });
+    const attemptId = attempts.start({ kind: "saved", hostId: "h1", label: "db", targetHopName: "db", endpoint: "db:22" });
     attempts.retry(attemptId);
     savedCalls[0].result.resolve({ session_id: "stale-session" });
     savedCalls[1].result.resolve({ session_id: "current-session" });
@@ -150,8 +152,8 @@ describe("SSH connection attempts", () => {
       auth_kind: "password",
       password: "pw",
     };
-    const adhoc = attempts.start({ kind: "adhoc", request, label: "u@h", endpoint: "h:22" });
-    const saved = attempts.start({ kind: "saved", hostId: "h1", label: "db", endpoint: "db:22" });
+    const adhoc = attempts.start({ kind: "adhoc", request, label: "u@h", targetHopName: "h", endpoint: "h:22" });
+    const saved = attempts.start({ kind: "saved", hostId: "h1", label: "db", targetHopName: "db", endpoint: "db:22" });
 
     expect(attempts.takeAdHocDraft(adhoc)).toEqual(request);
     expect(attempts.takeAdHocDraft(saved)).toBeNull();

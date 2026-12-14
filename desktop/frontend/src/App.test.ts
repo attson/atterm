@@ -12,6 +12,16 @@ import * as api from "./lib/api";
 import { saveSnapshot } from "./lib/webTabsSnapshot";
 import App from "./App.vue";
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 // jsdom does not implement matchMedia; stub it so xterm's ScreenDprMonitor
 // does not throw unhandled rejections when mounting App.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -58,11 +68,11 @@ describe("tab activation", () => {
     expect(currentIdx).toBeLessThan(hashIdx);
   });
 
-  test("a successful saved-host connection closes the picker and opens its terminal tab", () => {
-    const connectedBody = source.match(/function\s+onSshConnected\s*\(sessionId:\s*string\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
-    expect(connectedBody).toContain("showSshHosts.value = false");
-    expect(connectedBody).toContain("openSshTab(sessionId)");
-    expect(source).toContain('@connected="onSshConnected"');
+  test("SSH entry surfaces feed the pending-tab attempt orchestrator", () => {
+    expect(source).toContain('@connect="onSavedSshConnect"');
+    expect(source).toContain('@connect="onAdHocSshConnect"');
+    expect(source).toContain(':ssh-connection-for="sshConnectionFor"');
+    expect(source).toContain('@ssh-accept="sshAttempts.accept"');
   });
 });
 
@@ -1184,6 +1194,7 @@ describe("split new pane cwd inheritance", () => {
       .mockResolvedValueOnce({ session_id: "local-2" }),
     tabBarStub: any = true,
     paneGridStub: any = true,
+    overrides: { bindings?: Record<string, unknown>; stubs?: Record<string, unknown> } = {},
   ) {
     __setBindingsForTest({
       GetTaskSidebarCollapsed: vi.fn().mockResolvedValue(false),
@@ -1221,6 +1232,7 @@ describe("split new pane cwd inheritance", () => {
       SaveRecoverySnapshot: vi.fn().mockResolvedValue(undefined),
       DiscardRecoverySnapshot: vi.fn().mockResolvedValue(undefined),
       GetRecoveryDialogEnabled: vi.fn().mockResolvedValue(true),
+      ...overrides.bindings,
     } as any);
 
     const wrapper = mount(App, {
@@ -1233,6 +1245,7 @@ describe("split new pane cwd inheritance", () => {
           ShortcutHints: true,
           TaskSidebar: true,
           PaneGrid: paneGridStub,
+          ...overrides.stubs,
         },
       },
     });
@@ -1255,6 +1268,110 @@ describe("split new pane cwd inheritance", () => {
     newSessionMock.mockClear();
     return { newSessionMock, wrapper };
   }
+
+  const sshTabBarStub = {
+    props: ["tabs"],
+    emits: ["new-ssh", "close"],
+    template: `
+      <div data-testid="ssh-tabbar" :data-tab-count="tabs.length">
+        <button data-testid="open-ssh-hosts" @click="$emit('new-ssh')">ssh</button>
+        <button data-testid="close-last-tab" @click="$emit('close', tabs[tabs.length - 1]?.id)">close</button>
+      </div>
+    `,
+  };
+
+  const sshPaneGridStub = {
+    props: ["tab", "sshConnectionFor"],
+    emits: ["ssh-accept"],
+    computed: {
+      pendingState(): any {
+        const attemptId = (this as any).tab.panes[0]?.pendingSSH?.attemptId;
+        return attemptId ? (this as any).sshConnectionFor(attemptId) : null;
+      },
+    },
+    template: `
+      <div
+        data-testid="ssh-pane-grid"
+        :data-pending="tab.panes[0]?.pendingSSH?.label || ''"
+        :data-phase="pendingState?.phase || ''"
+        :data-session="tab.panes[0]?.sessionId || ''"
+      >
+        <button
+          v-if="tab.panes[0]?.pendingSSH"
+          data-testid="accept-ssh-host-key"
+          @click="$emit('ssh-accept', tab.panes[0].pendingSSH.attemptId)"
+        >accept</button>
+      </div>
+    `,
+  };
+
+  const sshHostsStub = {
+    emits: ["connect"],
+    template: `
+      <button
+        data-testid="connect-saved-ssh"
+        @click="$emit('connect', { hostId: 'host-1', label: 'aws', endpoint: '18.143.159.128:22' })"
+      >connect</button>
+    `,
+  };
+
+  it("opens a pending SSH tab immediately and replaces that same tab after exact-pair TOFU", async () => {
+    const first = deferred<{ session_id: string }>();
+    const second = deferred<{ session_id: string }>();
+    const connectSaved = vi.fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { wrapper } = await mountAppWithActiveLocalCwd(undefined, sshTabBarStub, sshPaneGridStub, {
+      bindings: { NewSshSessionByID: connectSaved },
+      stubs: { SshHostsPanel: sshHostsStub },
+    });
+
+    await wrapper.get('[data-testid="open-ssh-hosts"]').trigger("click");
+    await wrapper.get('[data-testid="connect-saved-ssh"]').trigger("click");
+
+    expect(connectSaved).toHaveBeenCalledWith("host-1", { host: "", fingerprint: "" });
+    expect(wrapper.get('[data-testid="ssh-tabbar"]').attributes("data-tab-count")).toBe("2");
+    const pendingGrid = wrapper.findAll('[data-testid="ssh-pane-grid"]')
+      .find((grid) => grid.attributes("data-pending") === "aws");
+    expect(pendingGrid?.attributes("data-session")).toBe("");
+
+    first.reject({ Host: "[18.143.159.128]:22", Fingerprint: "SHA256:literal", HopIndex: 0, HopName: "" });
+    await flushPromises();
+    expect(pendingGrid?.attributes("data-phase")).toBe("confirm-host-key");
+    await pendingGrid!.get('[data-testid="accept-ssh-host-key"]').trigger("click");
+    expect(connectSaved).toHaveBeenLastCalledWith("host-1", {
+      host: "[18.143.159.128]:22",
+      fingerprint: "SHA256:literal",
+    });
+
+    second.resolve({ session_id: "ssh-session-1" });
+    await flushPromises();
+    expect(wrapper.get('[data-testid="ssh-tabbar"]').attributes("data-tab-count")).toBe("2");
+    expect(pendingGrid?.attributes("data-pending")).toBe("");
+    expect(pendingGrid?.attributes("data-session")).toBe("ssh-session-1");
+  });
+
+  it("closes a successful SSH session that arrives after its pending tab was removed", async () => {
+    const attempt = deferred<{ session_id: string }>();
+    const connectSaved = vi.fn().mockReturnValue(attempt.promise);
+    const closeSession = vi.fn().mockResolvedValue(undefined);
+    const { wrapper } = await mountAppWithActiveLocalCwd(undefined, sshTabBarStub, sshPaneGridStub, {
+      bindings: { NewSshSessionByID: connectSaved, CloseSession: closeSession },
+      stubs: { SshHostsPanel: sshHostsStub },
+    });
+
+    await wrapper.get('[data-testid="open-ssh-hosts"]').trigger("click");
+    await wrapper.get('[data-testid="connect-saved-ssh"]').trigger("click");
+    expect(wrapper.get('[data-testid="ssh-tabbar"]').attributes("data-tab-count")).toBe("2");
+    await wrapper.get('[data-testid="close-last-tab"]').trigger("click");
+    expect(wrapper.get('[data-testid="ssh-tabbar"]').attributes("data-tab-count")).toBe("1");
+
+    attempt.resolve({ session_id: "late-ssh-session" });
+    await flushPromises();
+    expect(closeSession).toHaveBeenCalledWith("late-ssh-session");
+    expect(wrapper.findAll('[data-testid="ssh-pane-grid"]')
+      .some((grid) => grid.attributes("data-session") === "late-ssh-session")).toBe(false);
+  });
 
   function dispatchModKey(key: string, code: string, extra: KeyboardEventInit = {}) {
     const isMac = navigator.platform?.toLowerCase().includes("mac") ?? false;

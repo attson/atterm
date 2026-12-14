@@ -16,6 +16,7 @@ interface TabSummary {
   activeRemote: boolean;
   paneCount: number;
   disconnected?: boolean;
+  pendingLabel?: string;
 }
 
 withDefaults(
@@ -348,7 +349,7 @@ function onStripDrop(e: DragEvent) {
           :unread="t.activeSession?.unread === true"
           :size="10"
         />
-        <span class="title">{{ tabTitle(t.activeSession) }}</span>
+        <span class="title">{{ t.pendingLabel || tabTitle(t.activeSession) }}</span>
         <button class="close" @pointerdown.stop @click="onClose($event, t.id)">×</button>
       </div>
     </div>

@@ -3,7 +3,9 @@ import { computed, nextTick, onBeforeUnmount, ref, watch, type CSSProperties } f
 import { Eye, Palette } from "lucide-vue-next";
 import TerminalView from "./TerminalView.vue";
 import RemoteConnectionPlaceholder from "./RemoteConnectionPlaceholder.vue";
+import SshConnectionPlaceholder from "./SshConnectionPlaceholder.vue";
 import type { RemoteConnectionReason } from "../lib/remoteConnectionFeedback";
+import type { SSHConnectionViewState } from "../lib/sshConnectionAttempts";
 import PaneSplitter from "./PaneSplitter.vue";
 import SelectDropdown, { type SelectOption } from "./SelectDropdown.vue";
 import type { Endpoint } from "../lib/api";
@@ -36,6 +38,7 @@ const props = defineProps<{
   pauseRemoteSubscriptionsInBackground?: boolean;
   sessionInfoFor: (pane: Pane) => SessionInfo | null;
   viewerCountFor?: (sessionId: string) => number;
+  sshConnectionFor?: (attemptId: string) => SSHConnectionViewState | null;
   active: boolean;
   terminalThemeId?: string;
   terminalTheme: TerminalThemeDefinition["xtermTheme"];
@@ -52,6 +55,10 @@ const emit = defineEmits<{
   (e: "detach-session", sessionId: string): void;
   (e: "toast", message: string): void;
   (e: "open-connection-settings"): void;
+  (e: "ssh-accept", attemptId: string): void;
+  (e: "ssh-retry", attemptId: string): void;
+  (e: "ssh-cancel", attemptId: string): void;
+  (e: "ssh-edit", attemptId: string): void;
   (e: "terminal-theme-changed", themeID: string): void;
   (e: "update:col-ratio", ratio: number): void;
   (e: "update:row-ratio", ratio: number): void;
@@ -198,7 +205,11 @@ function isPaneFocused(idx: number): boolean {
 }
 
 function paneKey(pane: Pane, idx: number): string {
-  return pane.sessionId ?? `empty-${idx}`;
+  return pane.pendingSSH ? `ssh-${pane.pendingSSH.attemptId}` : (pane.sessionId ?? `empty-${idx}`);
+}
+
+function sshConnectionForPane(pane: Pane): SSHConnectionViewState | null {
+  return pane.pendingSSH ? props.sshConnectionFor?.(pane.pendingSSH.attemptId) ?? null : null;
 }
 
 const defaultAppearance: TerminalAppearance = {
@@ -291,8 +302,17 @@ function requestServicePreview(pane: Pane): void {
       @drop="onPaneDrop($event, idx)"
     >
       <div class="term-host">
+        <SshConnectionPlaceholder
+          v-if="pane.pendingSSH && sshConnectionForPane(pane)"
+          :state="sshConnectionForPane(pane)!"
+          :active="active"
+          @accept="emit('ssh-accept', pane.pendingSSH.attemptId)"
+          @retry="emit('ssh-retry', pane.pendingSSH.attemptId)"
+          @cancel="emit('ssh-cancel', pane.pendingSSH.attemptId)"
+          @edit="emit('ssh-edit', pane.pendingSSH.attemptId)"
+        />
         <TerminalView
-          v-if="pane.sessionId && (endpointFor(pane) || pane.peerDirect)"
+          v-else-if="pane.sessionId && (endpointFor(pane) || pane.peerDirect)"
           :endpoint="endpointFor(pane)"
           :direct-endpoint="pane.remote ? directEndpoint : null"
           :prefer-direct="pane.remote && preferDirect"

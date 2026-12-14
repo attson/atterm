@@ -531,6 +531,18 @@ export const en = {
       accept: "Accept & Connect",
       reject: "Cancel",
     },
+    connection: {
+      connectingTitle: "Connecting to {label}",
+      connectingReason: "Establishing the SSH connection. The terminal will open here when it is ready.",
+      elapsed: "Waiting {duration}",
+      longWait: "This is taking longer than usual. The network, proxy, or a jump host may still be responding.",
+      errorTitle: "SSH connection failed",
+      retry: "Retry",
+      editSaved: "Edit host",
+      editAdHoc: "Back to connection form",
+      close: "Close",
+      cancel: "Cancel connection",
+    },
     hostDrawer: {
       titleNew: "New Host",
       titleEdit: "Edit Host",

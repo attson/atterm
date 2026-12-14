@@ -47,6 +47,25 @@ afterEach(() => {
 });
 
 describe("TabBar", () => {
+  it("uses the pending SSH label instead of the empty-tab title", () => {
+    const wrapper = mount(TabBar, {
+      props: {
+        tabs: [{
+          id: "pending",
+          layout: "single" as const,
+          activeSession: null,
+          activeRemote: false,
+          paneCount: 1,
+          pendingLabel: "aws",
+        }],
+        currentId: "pending",
+        starting: false,
+      },
+    });
+    expect(wrapper.get(".title").text()).toBe("aws");
+    expect(wrapper.text()).not.toContain("empty");
+  });
+
   test("sticks to the top while terminal content scrolls", () => {
     const tabbarStyle = tabBarSource.match(/\.tabbar\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
     expect(tabbarStyle).toContain("position: sticky");

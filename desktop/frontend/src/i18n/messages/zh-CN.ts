@@ -512,6 +512,18 @@ export const zhCN = {
       accept: "接受并连接",
       reject: "取消",
     },
+    connection: {
+      connectingTitle: "正在连接 {label}",
+      connectingReason: "正在建立 SSH 连接，连接成功后终端会在这里打开。",
+      elapsed: "已等待 {duration}",
+      longWait: "连接时间比平时更长，网络、代理或跳板机可能仍在响应。",
+      errorTitle: "SSH 连接失败",
+      retry: "重试",
+      editSaved: "编辑主机",
+      editAdHoc: "返回修改连接信息",
+      close: "关闭",
+      cancel: "取消连接",
+    },
     hostDrawer: {
       titleNew: "新建主机",
       titleEdit: "编辑主机",

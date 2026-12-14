@@ -21,7 +21,6 @@ import {
   addSSHHost,
   updateSSHHost,
   deleteSSHHost,
-  newSshSessionByID,
   listSSHKeys,
   addSSHKey,
   updateSSHKey,
@@ -44,7 +43,7 @@ import { TERMINAL_THEMES, terminalThemePreview } from "../lib/terminalThemes";
 import { TERMINAL_FONT_PRESETS } from "../lib/terminalFont";
 
 const emit = defineEmits<{
-  (e: "connected", sessionId: string): void;
+  (e: "connect", intent: { hostId: string; label: string; endpoint: string }): void;
   (e: "close"): void;
 }>();
 const props = defineProps<{ editHostId?: string }>();
@@ -61,8 +60,6 @@ const query = ref("");
 const keyQuery = ref("");
 const hostSearchInput = ref<HTMLInputElement | null>(null);
 const keySearchInput = ref<HTMLInputElement | null>(null);
-const connectingId = ref("");
-
 async function reload() {
   [hosts.value, keys.value] = await Promise.all([listSSHHosts(), listSSHKeys()]);
 }
@@ -290,22 +287,22 @@ function proxyReason(h: ProxyFields): string {
 
 // ---- Unknown host keys (TOFU) ----
 // Each hop asks separately; retain the intended action across confirmations.
-type HostKeyConfirmation = { host: SSHHost; prompt: HostKeyPrompt; rule?: ForwardRule };
+type HostKeyConfirmation = { host: SSHHost; prompt: HostKeyPrompt; rule: ForwardRule };
 // Concurrent tunnel attempts can each ask about a different host. Keep every
 // question until answered rather than letting the last response replace it.
 const hostKeyQueue = ref<HostKeyConfirmation[]>([]);
 const hostKey = computed(() => hostKeyQueue.value[0] ?? null);
 function queueHostKey(state: HostKeyConfirmation) {
-  const index = hostKeyQueue.value.findIndex((pending) => pending.host.id === state.host.id && pending.rule?.id === state.rule?.id);
+  const index = hostKeyQueue.value.findIndex((pending) => pending.host.id === state.host.id && pending.rule.id === state.rule.id);
   if (index >= 0) hostKeyQueue.value[index] = state;
   else hostKeyQueue.value.push(state);
 }
-function clearHostKey(hostID: string, ruleID?: string) {
-  hostKeyQueue.value = hostKeyQueue.value.filter((pending) => pending.host.id !== hostID || pending.rule?.id !== ruleID);
+function clearHostKey(hostID: string, ruleID: string) {
+  hostKeyQueue.value = hostKeyQueue.value.filter((pending) => pending.host.id !== hostID || pending.rule.id !== ruleID);
 }
 const hostKeyBusy = computed(() => {
   const state = hostKey.value;
-  return state?.rule ? isForwardBusy(state.host.id, state.rule.id) : !!connectingId.value;
+  return state ? isForwardBusy(state.host.id, state.rule.id) : false;
 });
 
 // jumpLabel mirrors Go's sshHostLabel (desktop/ssh_jump.go): the alias when
@@ -345,43 +342,26 @@ function acceptHostKey() {
     host: state.prompt.host,
     fingerprint: state.prompt.fingerprint,
   };
-  if (state.rule) void startRule(state.host, state.rule, accepted);
-  else void connect(state.host.id, accepted);
+  void startRule(state.host, state.rule, accepted);
 }
 function rejectHostKey() {
   hostKeyQueue.value.shift();
 }
 
-// accepted defaults to the pair that matches nothing, so every affordance that
-// is not the TOFU dialog's own button fails closed.
-async function connect(id: string, accepted: AcceptedHostKey = { host: "", fingerprint: "" }) {
-  if (connectingId.value) return;
+function requestConnect(target: SSHHost) {
   errorMsg.value = "";
   // Never dial a ProxyCommand host, whichever affordance got us here (button,
   // double-click, context menu). The backend refuses too; stopping here just
   // makes the reason arrive without a round trip.
-  const target = hosts.value.find((h) => h.id === id);
-  if (target && runsProxyCommand(target)) {
+  if (runsProxyCommand(target)) {
     errorMsg.value = proxyReason(target);
     return;
   }
-  clearHostKey(id);
-  connectingId.value = id;
-  try {
-    const resp = await newSshSessionByID(id, accepted);
-    emit("connected", resp.session_id);
-  } catch (e) {
-    // A prompt arriving *after* an acceptance is the next hop asking, not the
-    // one just answered — so replace the question rather than closing it.
-    const prompt = parseHostKeyPrompt(e);
-    if (prompt && target) {
-      queueHostKey({ host: target, prompt });
-      return;
-    }
-    errorMsg.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    connectingId.value = "";
-  }
+  emit("connect", {
+    hostId: target.id,
+    label: hostLabel(target),
+    endpoint: `${target.host}:${target.port || "22"}`,
+  });
 }
 
 // ---- Host context menu ----
@@ -414,7 +394,7 @@ async function onHostMenuSelect(key: string) {
   if (!h) return;
   switch (key) {
     case "connect":
-      await connect(h.id);
+      requestConnect(h);
       break;
     case "edit":
       openEditHost(h);
@@ -830,7 +810,7 @@ function forwardTargetText(h: SSHHost, r: ForwardRule): string {
 function forwardStateLabel(h: SSHHost, r: ForwardRule): string {
   const operation = forwardOperations.value.get(forwardKey(h.id, r.id));
   if (operation) return t(operation === "starting" ? "ssh.forwards.stateConnecting" : "ssh.forwards.stateStopping");
-  if (hostKeyQueue.value.some((pending) => pending.host.id === h.id && pending.rule?.id === r.id)) return t("ssh.forwards.stateConfirm");
+  if (hostKeyQueue.value.some((pending) => pending.host.id === h.id && pending.rule.id === r.id)) return t("ssh.forwards.stateConfirm");
   const a = forwardState(h.id, r.id);
   if (!a) return t("ssh.forwards.stateIdle");
   return a.running ? t("ssh.forwards.stateRunning") : t("ssh.forwards.stateStopped");
@@ -1460,8 +1440,8 @@ function onPanelKeydown(event: KeyboardEvent) {
               <article
                 v-for="h in filteredHosts" :key="h.id" class="card host-card"
                 :data-test="`ssh-host-card-${h.id}`"
-                :class="{ busy: connectingId === h.id }" tabindex="0"
-                @keydown.enter.self.prevent="connect(h.id)" @dblclick="connect(h.id)"
+                tabindex="0"
+                @keydown.enter.self.prevent="requestConnect(h)" @dblclick="requestConnect(h)"
                 @contextmenu.prevent="openHostMenu($event, h)"
               >
                 <div class="card-glyph">

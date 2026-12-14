@@ -129,20 +129,22 @@ describe("SshHostsPanel", () => {
     ]);
   });
 
-  it("单击主机不连接，双击触发 newSshSessionByID 并 emit connected", async () => {
+  it("单击主机不连接，双击立即 emit 安全的连接 intent", async () => {
     listSSHHosts.mockResolvedValueOnce([
-      { id: "1", host: "h", user: "u", auth_kind: "password", alias: "box" },
+      { id: "1", host: "h", port: "2202", user: "u", auth_kind: "password", alias: "box" },
     ]);
-    newSshSessionByID.mockResolvedValueOnce({ session_id: "s1" });
     const wrapper = mount(SshHostsPanel);
     await flushPromises();
     await wrapper.find('[data-test="ssh-host-card-1"]').trigger("click");
     expect(newSshSessionByID).not.toHaveBeenCalled();
     expect(wrapper.find('[data-test="ssh-connect-1"]').exists()).toBe(false);
     await wrapper.find('[data-test="ssh-host-card-1"]').trigger("dblclick");
-    await flushPromises();
-    expect(newSshSessionByID).toHaveBeenCalledWith("1", { host: "", fingerprint: "" });
-    expect(wrapper.emitted("connected")?.[0]).toEqual(["s1"]);
+    expect(newSshSessionByID).not.toHaveBeenCalled();
+    expect(wrapper.emitted("connect")?.[0]).toEqual([{
+      hostId: "1",
+      label: "box",
+      endpoint: "h:2202",
+    }]);
   });
 
   it("打开新建抽屉、填表单后调用 addSSHHost 并刷新列表", async () => {
@@ -660,13 +662,15 @@ describe("SshHostsPanel 主机右键菜单", () => {
   });
 
   it("Connect 走和双击一样的连接路径", async () => {
-    newSshSessionByID.mockResolvedValueOnce({ session_id: "s1" });
     const wrapper = await mountWithHosts();
     await openMenu(wrapper);
     await wrapper.find('[data-test="session-row-menu-item-connect"]').trigger("click");
-    await flushPromises();
-    expect(newSshSessionByID).toHaveBeenCalledWith("1", { host: "", fingerprint: "" });
-    expect(wrapper.emitted("connected")?.[0]).toEqual(["s1"]);
+    expect(newSshSessionByID).not.toHaveBeenCalled();
+    expect(wrapper.emitted("connect")?.[0]).toEqual([{
+      hostId: "1",
+      label: "box",
+      endpoint: "10.0.0.1:2222",
+    }]);
   });
 
   it("Edit Host Details 打开该主机的编辑抽屉", async () => {
@@ -1274,7 +1278,6 @@ describe("SshHostsPanel 代理主机与导入字段的可见性", () => {
   // refusing it.
   it("proxy_jump 主机保留链路标记,但 Connect 可用并真的发起连接", async () => {
     listSSHHosts.mockResolvedValue([PROXIED]);
-    newSshSessionByID.mockResolvedValueOnce({ session_id: "s3" });
     const wrapper = mount(SshHostsPanel);
     await flushPromises();
     const marker = wrapper.find('[data-test="ssh-host-proxy-p1"]');
@@ -1282,9 +1285,12 @@ describe("SshHostsPanel 代理主机与导入字段的可见性", () => {
     expect(marker.text()).toContain("bastion");
     expect(marker.text()).not.toContain("not directly connectable");
     await wrapper.find('[data-test="ssh-host-card-p1"]').trigger("dblclick");
-    await flushPromises();
-    expect(newSshSessionByID).toHaveBeenCalledWith("p1", { host: "", fingerprint: "" });
-    expect(wrapper.emitted("connected")?.[0]).toEqual(["s3"]);
+    expect(newSshSessionByID).not.toHaveBeenCalled();
+    expect(wrapper.emitted("connect")?.[0]).toEqual([{
+      hostId: "p1",
+      label: PROXIED.alias,
+      endpoint: `${PROXIED.host}:22`,
+    }]);
   });
 
   it("原生代理保留可连接标记，跳板按 ID 显示名称", async () => {
@@ -1383,160 +1389,16 @@ describe("SshHostsPanel 代理主机与导入字段的可见性", () => {
     listSSHHosts.mockResolvedValue([
       { id: "n1", alias: "plain", host: "10.0.0.1", user: "root", auth_kind: "password" },
     ]);
-    newSshSessionByID.mockResolvedValueOnce({ session_id: "s9" });
     const wrapper = mount(SshHostsPanel);
     await flushPromises();
     expect(wrapper.find('[data-test="ssh-host-proxy-n1"]').exists()).toBe(false);
     await wrapper.find('[data-test="ssh-host-card-n1"]').trigger("dblclick");
-    await flushPromises();
-    expect(newSshSessionByID).toHaveBeenCalledWith("n1", { host: "", fingerprint: "" });
-  });
-});
-
-// ---- TOFU on a saved host (roadmap item 27, design §5.2) -----------------
-//
-// Until item 27 this panel had no TOFU dialog at all: an unknown host key came
-// back as the bare sentinel `ssh_host_key_unknown` printed into the error line,
-// and there was nowhere to answer it. That also walled off the tunnel path,
-// whose refusal message tells the user to "open a terminal to the host you are
-// tunnelling to once — it asks about each hop in turn — and accept the
-// fingerprint". These tests are what makes that sentence true.
-describe("SshHostsPanel 未知主机指纹（TOFU）", () => {
-  const DB = {
-    id: "db1", alias: "db-1", host: "10.0.0.9", user: "root",
-    auth_kind: "password" as const, proxy_jump: "bastion-b",
-  };
-
-  function hostKeyError(over: Record<string, unknown> = {}) {
-    return { Fingerprint: "SHA256:aaa", Host: "10.0.0.9", HopIndex: 0, HopName: "", ...over };
-  }
-
-  it("直连主机的未知指纹弹出确认框,而不是打印 ssh_host_key_unknown", async () => {
-    listSSHHosts.mockResolvedValue([{ ...DB, proxy_jump: undefined }]);
-    newSshSessionByID.mockRejectedValueOnce(hostKeyError());
-    const wrapper = mount(SshHostsPanel);
-    await flushPromises();
-    await wrapper.find('[data-test="ssh-host-card-db1"]').trigger("dblclick");
-    await flushPromises();
-    const tofu = wrapper.find('[data-test="ssh-host-tofu"]');
-    expect(tofu.exists()).toBe(true);
-    expect(tofu.text()).toContain("SHA256:aaa");
-    expect(wrapper.text()).not.toContain("ssh_host_key_unknown");
-    // A direct host has no chain, so the prompt must read the way it always
-    // has: no hop numbers, no jump-host talk.
-    expect(tofu.text().toLowerCase()).not.toContain("hop");
-    expect(tofu.text().toLowerCase()).not.toContain("jump");
-  });
-
-  it("确认后把用户看到的 host + fingerprint 原样回带", async () => {
-    listSSHHosts.mockResolvedValue([{ ...DB, proxy_jump: undefined }]);
-    newSshSessionByID
-      .mockRejectedValueOnce(hostKeyError({ Host: "[10.0.0.9]:2222" }))
-      .mockResolvedValueOnce({ session_id: "s7" });
-    const wrapper = mount(SshHostsPanel);
-    await flushPromises();
-    await wrapper.find('[data-test="ssh-host-card-db1"]').trigger("dblclick");
-    await flushPromises();
-    await wrapper.find('[data-test="ssh-host-accept-hostkey"]').trigger("click");
-    await flushPromises();
-    // Verbatim, both halves. The panel knows the host as "10.0.0.9"; the key is
-    // scoped to the known_hosts name the backend reported, so rebuilding either
-    // half here would produce an acceptance that matches nothing.
-    expect(newSshSessionByID).toHaveBeenLastCalledWith("db1", {
-      host: "[10.0.0.9]:2222",
-      fingerprint: "SHA256:aaa",
-    });
-    expect(wrapper.emitted("connected")?.[0]).toEqual(["s7"]);
-  });
-
-  // The security red line of §5.2: on a chain the user sees an unfamiliar
-  // fingerprint and cannot tell the destination from a bastion on the way to
-  // it. The prompt has to name the hop *and* say it is not the host that was
-  // asked for — accepting a key without knowing whose it is turns TOFU into a
-  // formality, and the acceptance is written to known_hosts permanently.
-  it("链路中间一跳的指纹提示说明是第几跳、哪台机器,并区分于目标主机", async () => {
-    listSSHHosts.mockResolvedValue([DB]);
-    newSshSessionByID.mockRejectedValueOnce(
-      hostKeyError({ Host: "10.0.0.2", HopIndex: 2, HopName: "bastion-b" }),
-    );
-    const wrapper = mount(SshHostsPanel);
-    await flushPromises();
-    await wrapper.find('[data-test="ssh-host-card-db1"]').trigger("dblclick");
-    await flushPromises();
-    const text = wrapper.find('[data-test="ssh-host-tofu"]').text();
-    expect(text).toContain("bastion-b");
-    expect(text).toContain("2");
-    expect(text).toContain("db-1");
-    expect(text.toLowerCase()).toContain("not");
-    expect(text).toContain("SHA256:aaa");
-  });
-
-  it("链路终点的指纹提示说明这就是你要连的主机", async () => {
-    listSSHHosts.mockResolvedValue([DB]);
-    newSshSessionByID.mockRejectedValueOnce(
-      hostKeyError({ HopIndex: 3, HopName: "db-1" }),
-    );
-    const wrapper = mount(SshHostsPanel);
-    await flushPromises();
-    await wrapper.find('[data-test="ssh-host-card-db1"]').trigger("dblclick");
-    await flushPromises();
-    const text = wrapper.find('[data-test="ssh-host-tofu"]').text();
-    expect(text).toContain("db-1");
-    expect(text).toContain("3");
-    // It is the destination, so it must not be described as a machine on the
-    // way to somewhere else.
-    expect(text).not.toContain("not db-1");
-  });
-
-  // Each hop is asked about separately, so accepting hop 1 can be answered with
-  // hop 2's question. The dialog has to move on rather than close.
-  it("接受一跳后如果下一跳又未知,提示换成下一跳", async () => {
-    listSSHHosts.mockResolvedValue([DB]);
-    newSshSessionByID
-      .mockRejectedValueOnce(hostKeyError({ Host: "10.0.0.1", Fingerprint: "SHA256:one", HopIndex: 1, HopName: "bastion-a" }))
-      .mockRejectedValueOnce(hostKeyError({ Host: "10.0.0.2", Fingerprint: "SHA256:two", HopIndex: 2, HopName: "bastion-b" }));
-    const wrapper = mount(SshHostsPanel);
-    await flushPromises();
-    await wrapper.find('[data-test="ssh-host-card-db1"]').trigger("dblclick");
-    await flushPromises();
-    expect(wrapper.find('[data-test="ssh-host-tofu"]').text()).toContain("bastion-a");
-    await wrapper.find('[data-test="ssh-host-accept-hostkey"]').trigger("click");
-    await flushPromises();
-    expect(newSshSessionByID).toHaveBeenNthCalledWith(2, "db1", {
-      host: "10.0.0.1",
-      fingerprint: "SHA256:one",
-    });
-    const text = wrapper.find('[data-test="ssh-host-tofu"]').text();
-    expect(text).toContain("bastion-b");
-    expect(text).toContain("SHA256:two");
-    expect(text).not.toContain("SHA256:one");
-  });
-
-  it("取消后不再连接,也不留下待确认的指纹", async () => {
-    listSSHHosts.mockResolvedValue([{ ...DB, proxy_jump: undefined }]);
-    newSshSessionByID.mockRejectedValueOnce(hostKeyError());
-    const wrapper = mount(SshHostsPanel);
-    await flushPromises();
-    await wrapper.find('[data-test="ssh-host-card-db1"]').trigger("dblclick");
-    await flushPromises();
-    await wrapper.find('[data-test="ssh-host-reject-hostkey"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.find('[data-test="ssh-host-tofu"]').exists()).toBe(false);
-    expect(newSshSessionByID).toHaveBeenCalledTimes(1);
-  });
-
-  // A rejection carrying a fingerprint but no host cannot be answered at all:
-  // an acceptance without the machine it belongs to matches nothing. Show the
-  // error rather than a button that quietly does nothing.
-  it("缺少 host 的指纹错误按普通错误显示", async () => {
-    listSSHHosts.mockResolvedValue([{ ...DB, proxy_jump: undefined }]);
-    newSshSessionByID.mockRejectedValueOnce(hostKeyError({ Host: "" }));
-    const wrapper = mount(SshHostsPanel);
-    await flushPromises();
-    await wrapper.find('[data-test="ssh-host-card-db1"]').trigger("dblclick");
-    await flushPromises();
-    expect(wrapper.find('[data-test="ssh-host-tofu"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="ssh-hosts-error"]').exists()).toBe(true);
+    expect(newSshSessionByID).not.toHaveBeenCalled();
+    expect(wrapper.emitted("connect")?.[0]).toEqual([{
+      hostId: "n1",
+      label: "plain",
+      endpoint: "10.0.0.1:22",
+    }]);
   });
 });
 

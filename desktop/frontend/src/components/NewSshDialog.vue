@@ -1,43 +1,24 @@
 <script lang="ts" setup>
 import { ref } from "vue";
-import { newSshSession, type SSHConnectReq } from "../lib/api";
-import { parseHostKeyPrompt, type HostKeyPrompt } from "../lib/sshHostKey";
+import type { SSHConnectReq } from "../lib/api";
+
+const props = defineProps<{ initialRequest?: SSHConnectReq }>();
 
 const emit = defineEmits<{
-  (e: "connected", sessionId: string): void;
+  (e: "connect", request: SSHConnectReq): void;
   (e: "cancel"): void;
 }>();
 
-const host = ref("");
-const port = ref("22");
-const user = ref("");
-const authKind = ref<"password" | "key">("password");
-const password = ref("");
-const privateKey = ref("");
-const passphrase = ref("");
+const initial = props.initialRequest;
+const host = ref(initial?.host ?? "");
+const port = ref(initial?.port || "22");
+const user = ref(initial?.user ?? "");
+const authKind = ref<"password" | "key">(initial?.auth_kind ?? "password");
+const password = ref(initial?.password ?? "");
+const privateKey = ref(initial?.private_key ?? "");
+const passphrase = ref(initial?.passphrase ?? "");
 
-const busy = ref(false);
-const errorMsg = ref("");
-// When set, the last attempt failed with an unknown host key: show the
-// fingerprint and a confirm button that retries with exactly this (host,
-// fingerprint) pair echoed back.
-//
-// This dialog is the ad-hoc path — it never names a saved host, so the backend
-// has no ProxyJump chain to build and hopIndex is always 0. The chain wording
-// lives in SshHostsPanel, which is the only place a chain can be reached from.
-const pending = ref<HostKeyPrompt | null>(null);
-
-// buildReq takes the acceptance rather than a bool: the retry has to name the
-// one key the user was shown, on the one machine they were shown it for.
-// "Accept the next unknown key" is what this replaced, and it was not a
-// stylistic difference — the Go callback *writes* an accepted key into
-// known_hosts, so a blanket accept records keys for machines nobody saw.
-//
-// Both halves come from the rejection untouched. Rebuilding either one from the
-// form would be the same bug: host.value is what the user typed, while the key
-// is scoped to the known_hosts name the backend reported ("[h]:2222"), and a
-// value that no longer matches means the acceptance is silently ignored.
-function buildReq(accepted: HostKeyPrompt | null): SSHConnectReq {
+function buildReq(): SSHConnectReq {
   return {
     host: host.value,
     port: port.value || "22",
@@ -46,34 +27,11 @@ function buildReq(accepted: HostKeyPrompt | null): SSHConnectReq {
     password: authKind.value === "password" ? password.value : undefined,
     private_key: authKind.value === "key" ? privateKey.value : undefined,
     passphrase: authKind.value === "key" ? passphrase.value : undefined,
-    accepted_host_key_host: accepted?.host,
-    accepted_host_key_fingerprint: accepted?.fingerprint,
   };
 }
 
-async function connect(accepted: HostKeyPrompt | null) {
-  if (busy.value) return;
-  busy.value = true;
-  errorMsg.value = "";
-  try {
-    const resp = await newSshSession(buildReq(accepted));
-    pending.value = null;
-    emit("connected", resp.session_id);
-  } catch (err) {
-    // A prompt after an acceptance means a *different* key was refused, not
-    // the one just agreed to — show it as the next question rather than
-    // dead-ending on the raw errCodeHostKeyUnknown sentinel, which is all
-    // Error() carries.
-    const prompt = parseHostKeyPrompt(err);
-    if (prompt) {
-      pending.value = prompt;
-    } else {
-      pending.value = null;
-      errorMsg.value = err instanceof Error ? err.message : String(err);
-    }
-  } finally {
-    busy.value = false;
-  }
+function connect() {
+  emit("connect", buildReq());
 }
 </script>
 
@@ -116,19 +74,9 @@ async function connect(accepted: HostKeyPrompt | null) {
         </label>
       </template>
 
-      <div v-if="pending" class="tofu" data-test="ssh-tofu">
-        <p class="warn">Unknown host key. Verify this fingerprint before trusting it:</p>
-        <code>{{ pending.fingerprint }}</code>
-        <button class="primary" data-test="ssh-accept-hostkey" @click="connect(pending)">
-          Accept & Connect
-        </button>
-      </div>
-
-      <p v-if="errorMsg" class="error" data-test="ssh-error">{{ errorMsg }}</p>
-
       <div class="row end">
         <button @click="$emit('cancel')">Cancel</button>
-        <button class="primary" data-test="ssh-connect" :disabled="busy" @click="connect(null)">
+        <button class="primary" data-test="ssh-connect" @click="connect">
           Connect
         </button>
       </div>
@@ -164,13 +112,6 @@ async function connect(accepted: HostKeyPrompt | null) {
 }
 .row { display: flex; gap: 12px; }
 .row.end { justify-content: flex-end; margin-top: 4px; }
-.tofu {
-  display: flex; flex-direction: column; gap: 6px;
-  border: 1px solid #d29922; border-radius: 6px; padding: 10px;
-}
-.tofu code { font-size: 12px; word-break: break-all; color: var(--fg); }
-.warn { color: #d29922; font-size: 12px; margin: 0; }
-.error { color: var(--bad); font-size: 12px; margin: 0; }
 .primary {
   background: var(--accent); color: #0d1117; border-color: var(--accent);
   font-weight: 600;

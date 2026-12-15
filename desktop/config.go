@@ -703,6 +703,9 @@ func migrateShortcutBindings(c *appConfig) bool {
 
 // configStore is a thin lock-protected wrapper around appConfig with disk I/O.
 type configStore struct {
+	// Serialize SSH credential changes with the metadata and bindings they refer
+	// to. The ordinary config lock alone cannot protect a keychain rollback.
+	sshMu        sync.Mutex
 	mu           sync.Mutex
 	cfg          appConfig
 	loadErr      error

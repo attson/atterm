@@ -10,6 +10,7 @@ const updateSSHHost = vi.fn();
 const deleteSSHHost = vi.fn();
 const newSshSessionByID = vi.fn();
 const listSSHKeys = vi.fn();
+const sshKeyStatuses = vi.fn();
 const addSSHKey = vi.fn();
 const updateSSHKey = vi.fn();
 const deleteSSHKey = vi.fn();
@@ -30,6 +31,7 @@ vi.mock("../lib/api", () => ({
   deleteSSHHost: (...a: unknown[]) => deleteSSHHost(...a),
   newSshSessionByID: (...a: unknown[]) => newSshSessionByID(...a),
   listSSHKeys: (...a: unknown[]) => listSSHKeys(...a),
+  sshKeyStatuses: () => sshKeyStatuses(),
   addSSHKey: (...a: unknown[]) => addSSHKey(...a),
   updateSSHKey: (...a: unknown[]) => updateSSHKey(...a),
   deleteSSHKey: (...a: unknown[]) => deleteSSHKey(...a),
@@ -68,6 +70,7 @@ beforeEach(() => {
   deleteSSHHost.mockReset();
   newSshSessionByID.mockReset();
   listSSHKeys.mockReset().mockResolvedValue([]);
+  sshKeyStatuses.mockReset().mockResolvedValue({});
   addSSHKey.mockReset();
   updateSSHKey.mockReset();
   deleteSSHKey.mockReset();
@@ -2222,4 +2225,31 @@ describe("SshHostsPanel 标签失焦提交", () => {
     const [payload] = addSSHHost.mock.calls[0] as [{ tags?: string[] }];
     expect(payload.tags).toEqual(["玩心不止"]);
   });
+});
+
+it("shows missing and unreadable private keys only in the vault and ignores old replies", async () => {
+  listSSHKeys.mockResolvedValue([{id:"a",name:"same"}, {id:"b",name:"same"}]);
+  let resolveOld!: (value: unknown) => void;
+  sshKeyStatuses.mockResolvedValueOnce({a:"missing", b:"error"})
+    .mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }))
+    .mockResolvedValueOnce({a:"present", b:"present"});
+  const panel = mount(SshHostsPanel);
+  await flushPromises();
+  expect(sshKeyStatuses).not.toHaveBeenCalled();
+  const tab = async (name: string) => {
+    await panel.get('[data-test="ssh-tab-' + name + '"]').trigger("click");
+    await flushPromises();
+  };
+  await tab("keys");
+  expect(panel.findAll(".key-card")[0].text()).toContain("Private key missing");
+  expect(panel.findAll(".key-card")[1].text()).toContain("Cannot read private key");
+  await tab("hosts");
+  await tab("keys");
+  await tab("hosts");
+  await tab("keys");
+  resolveOld({a:"missing",b:"error"});
+  await flushPromises();
+  expect(panel.text()).not.toMatch(/private key/i);
+  expect(revealSSHKey).not.toHaveBeenCalled();
+  panel.unmount();
 });

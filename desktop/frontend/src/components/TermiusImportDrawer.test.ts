@@ -6,6 +6,7 @@ import type { TermiusImportPreview } from '../lib/api';
 
 const api = vi.hoisted(() => ({
   discoverTermiusProfiles: vi.fn(), selectTermiusDirectory: vi.fn(),
+  resolveTermiusImport: vi.fn(),
   previewTermiusImport: vi.fn(), cancelTermiusImport: vi.fn(), importTermius: vi.fn(),
 }));
 const platform = vi.hoisted(() => ({ emit: vi.fn() }));
@@ -224,4 +225,46 @@ describe('Termius import', () => {
     expect(wrapper.get<HTMLButtonElement>('[data-test="termius-preview"]').element.disabled).toBe(true);
     wrapper.unmount();
   });
+});
+
+it('reviews multiple conflicts without writing until the final confirmation', async () => {
+  const conflicts = ['a','b'].map(source_id => ({
+    source_id, name: 'jump', key_type: 'RSA', fingerprint: 'SHA256:' + source_id,
+    targets: ['first', 'second'].map(id => ({id, key_type:'RSA', fingerprint:'SHA256:'+id, hosts:['server-'+id]})),
+    skip_hosts: ['downstream'],
+  }));
+  api.importTermius.mockResolvedValue({review_id:'check', conflicts});
+  api.resolveTermiusImport.mockResolvedValue({hosts:1, keys:1, snippets:0, skipped:1});
+  const w = mount(TermiusImportDrawer);
+  const click = async (name:string) => {
+    await w.get('[data-test="termius-' + name + '"]').trigger('click');
+    await flushPromises();
+  };
+  await flushPromises();
+  await click('preview');
+  await w.get('[data-test="termius-host-host"]').setValue(true);
+  await click('confirm');
+  expect(w.text()).toContain('1 / 2');
+  expect(w.text()).toContain('server-second');
+  expect(w.get<HTMLButtonElement>('[data-test="termius-advance"]').element.disabled).toBe(true);
+  await click('cancel-conflicts');
+  expect(w.find('dialog').exists()).toBe(false);
+  await click('confirm');
+  await w.get('[data-test="termius-replace-second"]').setValue(true);
+  await click('advance');
+  expect(w.text()).toContain('2 / 2');
+  expect(w.get<HTMLInputElement>('[data-test="termius-replace-second"]').element.disabled).toBe(true);
+  expect(w.text()).toContain('downstream');
+  await w.get('[data-test="termius-skip"]').setValue(true);
+  await click('previous');
+  expect(w.get<HTMLInputElement>('[data-test="termius-replace-second"]').element.checked).toBe(true);
+  await click('advance');
+  expect(api.resolveTermiusImport).not.toHaveBeenCalled();
+  expect(w.emitted('imported')).toBeUndefined();
+  await click('advance');
+  expect(api.resolveTermiusImport).toHaveBeenCalledWith('snapshot','check',[
+    {source_id:'a', action:'replace',target_id:'second'}, {source_id:'b',action:'skip'},
+  ]);
+  expect(w.emitted('imported')).toHaveLength(1);
+  w.unmount();
 });

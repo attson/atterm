@@ -17,6 +17,7 @@ import type {
   SSHKeySecret,
   TermiusImportPreview,
   TermiusImportReport,
+  TermiusKeyChoice,
 } from "./_bindings";
 
 export type {
@@ -42,8 +43,10 @@ export type {
   SSHKeySecret,
   TermiusHostPreview,
   TermiusKeyPreview,
+  TermiusKeyConflict,
   TermiusImportPreview,
   TermiusImportReport,
+  TermiusKeyChoice,
 } from "./_bindings";
 
 // ACCEPT_NO_HOST_KEY is what a connection that has not been through a TOFU
@@ -205,6 +208,10 @@ export function sftpDisconnect(hostID: string): Promise<void> {
   return bindings().SFTPDisconnect(hostID);
 }
 
+export function sshKeyStatuses(): Promise<Record<string, string>> {
+  return bindings().SSHKeyStatuses();
+}
+
 export function listSSHKeys(): Promise<SSHKey[]> {
   return bindings().ListSSHKeys();
 }
@@ -241,6 +248,9 @@ export function previewTermiusImport(path: string, localKey: string): Promise<Te
 }
 export function cancelTermiusImport(token: string): Promise<void> {
   return bindings().CancelTermiusImport(token);
+}
+export function resolveTermiusImport(token: string, reviewID: string, choices: TermiusKeyChoice[]): Promise<TermiusImportReport> {
+  return bindings().ResolveTermiusImport(token, reviewID, choices);
 }
 export function importTermius(token: string, hostIDs: string[], keyIDs: string[], snippetIDs: string[]): Promise<TermiusImportReport> {
   return bindings().ImportTermius(token, hostIDs, keyIDs, snippetIDs);

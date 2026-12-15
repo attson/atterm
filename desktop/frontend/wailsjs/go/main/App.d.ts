@@ -307,6 +307,8 @@ export function RememberRelayPassword(arg1:string):Promise<void>;
 
 export function RemoveKnownHost(arg1:string):Promise<void>;
 
+export function ResolveTermiusImport(arg1:string,arg2:string,arg3:Array<main.TermiusKeyChoice>):Promise<main.TermiusImportReport>;
+
 export function RestoreSessionInputHistory(arg1:string,arg2:string):Promise<void>;
 
 export function RetryFileTransfer(arg1:string,arg2:main.AcceptedHostKey):Promise<string>;
@@ -340,6 +342,8 @@ export function SFTPRemove(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 export function SFTPRename(arg1:string,arg2:string,arg3:string):Promise<main.FileMetaInfo>;
 
 export function SFTPWriteFile(arg1:string,arg2:string,arg3:Array<number>,arg4:number,arg5:boolean):Promise<main.FileMetaInfo>;
+
+export function SSHKeyStatuses():Promise<Record<string, string>>;
 
 export function SaveRecoverySnapshot(arg1:string):Promise<void>;
 

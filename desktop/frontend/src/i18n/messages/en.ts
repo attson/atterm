@@ -394,6 +394,20 @@ export const en = {
   // here — it is rendered as it arrives.
   ssh: {
     termius: {
+      conflictTitle: "Same key name, different public fingerprints",
+      incoming: "From Termius",
+      chooseAction: "Choose how to handle this key",
+      replace: "Replace saved key",
+      reused: "Another selection uses this key",
+      taken: "Already selected for replacement",
+      affected: "Hosts that will use the new key: {hosts}",
+      unbound: "No linked hosts",
+      keep: "Keep existing keys and add another with this name",
+      skip: "Skip this key",
+      skippedHosts: "Also skip these hosts: {hosts}",
+      previous: "Previous",
+      next: "Next",
+      reviewChanged: "The selection or saved keys changed. Review the import again.",
       open: "From Termius",
       title: "Import from Termius",
       description: "Read this computer’s Termius data. Passwords and private keys are saved in atterm’s local credential store, without creating export files.",
@@ -449,7 +463,7 @@ export const en = {
       keyUnavailable: "Could not read Termius localKey. Unlock the system keychain or enter it manually.",
       keychainFailed: "Could not access the system keychain. Unlock it and retry.",
       rollbackFailed: "Import failed and some new keychain entries could not be removed. Check your system keychain before retrying.",
-      result: "Imported {hosts} host(s), {keys} key(s), and {snippets} snippet(s); skipped {skipped} existing host(s).",
+      result: "Imported {hosts} host(s), {keys} key(s), and {snippets} snippet(s); skipped {skipped} host(s).",
       warnings: {
         invalid_address: "Missing or invalid host address or port; import disabled.",
         missing_key: "Referenced private key was not found.",
@@ -500,6 +514,8 @@ export const en = {
       emptySub: "Add a private key here, then reference it from a host.",
       noMatchTitle: "No matching keys",
       noMatchSub: "Try a different name or key type.",
+      missing: "Private key missing on this device",
+      unreadable: "Cannot read private key",
       typeLabel: "Type {type}",
       genericSubtitle: "SSH key",
     },

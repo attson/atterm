@@ -606,6 +606,10 @@ export function RemoveKnownHost(arg1) {
   return window['go']['main']['App']['RemoveKnownHost'](arg1);
 }
 
+export function ResolveTermiusImport(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ResolveTermiusImport'](arg1, arg2, arg3);
+}
+
 export function RestoreSessionInputHistory(arg1, arg2) {
   return window['go']['main']['App']['RestoreSessionInputHistory'](arg1, arg2);
 }
@@ -672,6 +676,10 @@ export function SFTPRename(arg1, arg2, arg3) {
 
 export function SFTPWriteFile(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['SFTPWriteFile'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SSHKeyStatuses() {
+  return window['go']['main']['App']['SSHKeyStatuses']();
 }
 
 export function SaveRecoverySnapshot(arg1) {

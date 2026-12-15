@@ -127,6 +127,8 @@ func (a *App) AddSSHKey(name, privateKeyPEM, passphrase string) (SSHKey, error) 
 	if a.cfgStore == nil {
 		return SSHKey{}, fmt.Errorf("config store not ready")
 	}
+	a.cfgStore.sshMu.Lock()
+	defer a.cfgStore.sshMu.Unlock()
 	kt, err := parseKeyType(privateKeyPEM, passphrase)
 	if err != nil {
 		return SSHKey{}, err
@@ -151,6 +153,8 @@ func (a *App) UpdateSSHKey(id, name, privateKeyPEM, passphrase string) error {
 	if a.cfgStore == nil {
 		return fmt.Errorf("config store not ready")
 	}
+	a.cfgStore.sshMu.Lock()
+	defer a.cfgStore.sshMu.Unlock()
 	cfg := a.cfgStore.Get()
 	idx := -1
 	for i := range cfg.SSHKeys {
@@ -186,6 +190,8 @@ func (a *App) DeleteSSHKey(id string) error {
 	if a.cfgStore == nil {
 		return fmt.Errorf("config store not ready")
 	}
+	a.cfgStore.sshMu.Lock()
+	defer a.cfgStore.sshMu.Unlock()
 	cfg := a.cfgStore.Get()
 	var users []string
 	for _, h := range cfg.SSHHosts {
@@ -221,4 +227,22 @@ func (a *App) DeleteSSHKey(id string) error {
 	}
 	a.markSSHHostsDirty()
 	return nil
+}
+
+// SSHKeyStatuses checks only configured keys, on demand in the desktop vault.
+// Keep this separate from ListSSHKeys: opening a host picker needs no secrets.
+func (a *App) SSHKeyStatuses() map[string]string {
+	statuses := make(map[string]string)
+	for _, key := range a.ListSSHKeys() {
+		sec, err := sshKeySecretSlot(key.ID).Load()
+		switch {
+		case err != nil:
+			statuses[key.ID] = "error"
+		case sec.PrivateKey == "":
+			statuses[key.ID] = "missing"
+		default:
+			statuses[key.ID] = "present"
+		}
+	}
+	return statuses
 }

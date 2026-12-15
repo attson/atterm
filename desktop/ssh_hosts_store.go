@@ -170,6 +170,8 @@ func (a *App) markSSHHostUsed(id string, at time.Time) error {
 	if a.cfgStore == nil {
 		return fmt.Errorf("config store not ready")
 	}
+	a.cfgStore.sshMu.Lock()
+	defer a.cfgStore.sshMu.Unlock()
 	cfg := a.cfgStore.Get()
 	for i := range cfg.SSHHosts {
 		if cfg.SSHHosts[i].ID != id {
@@ -192,6 +194,8 @@ func (a *App) AddSSHHost(h SSHHost, cred sshCredential) (SSHHost, error) {
 	if a.cfgStore == nil {
 		return SSHHost{}, fmt.Errorf("config store not ready")
 	}
+	a.cfgStore.sshMu.Lock()
+	defer a.cfgStore.sshMu.Unlock()
 	if err := validateSSHTerminalAppearance(h.TerminalAppearance); err != nil {
 		return SSHHost{}, err
 	}
@@ -267,6 +271,8 @@ func (a *App) UpdateSSHHost(h SSHHost, cred *sshCredential) error {
 	if a.cfgStore == nil {
 		return fmt.Errorf("config store not ready")
 	}
+	a.cfgStore.sshMu.Lock()
+	defer a.cfgStore.sshMu.Unlock()
 	cfg := a.cfgStore.Get()
 	idx := -1
 	for i := range cfg.SSHHosts {
@@ -317,6 +323,8 @@ func (a *App) DeleteSSHHost(id string) error {
 	if a.cfgStore == nil {
 		return fmt.Errorf("config store not ready")
 	}
+	a.cfgStore.sshMu.Lock()
+	defer a.cfgStore.sshMu.Unlock()
 	cfg := a.cfgStore.Get()
 	out := cfg.SSHHosts[:0:0]
 	found := false

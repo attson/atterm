@@ -13,12 +13,21 @@ export type SplitDir = "vertical" | "horizontal";
 
 export type FocusDir = "left" | "right" | "up" | "down";
 
+export interface PendingSSHPane {
+  attemptId: string;
+  label: string;
+}
+
 export interface Pane {
   // null = empty slot. Empty slots happen after a session ends, after a
   // picker is canceled, and in 3-filled grid2x2 (one quadrant left empty
   // after a close).
   sessionId: string | null;
   remote: boolean;
+  // Frontend-only SSH connection page. It contains no credential or request
+  // data; the private attempt controller owns those until a real session id
+  // replaces this reference.
+  pendingSSH?: PendingSSHPane;
   // Accountless Desktop attachment discovered through Rendezvous. It is
   // remote but has no Relay endpoint or fallback.
   peerDirect?: boolean;

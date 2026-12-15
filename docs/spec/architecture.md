@@ -242,7 +242,37 @@ membership、session scope、双方 `full` permission 和 current driver。route
 detach、权限降级或 driver 转移立即关闭 service。renderer 只持有 Go 进程内 opaque attempt id，
 看不到 endpoint、membership token、Peer key 或 Relay credential。
 
-### 流 6：桌面顶层 SFTP 工作区
+### 流 6：手动 SSH 标签页建连
+
+saved-host 卡片、右键 Connect 与 ad-hoc SSH 表单提交只产生连接 intent，不在来源
+modal 内等待 `NewSshSessionByID` / `NewSshSession`。`App.vue` 收到 intent 后立即创建
+单 pane tab；pane 只保存安全的 `{ attemptId, label }`，`PaneGrid` 用
+`SshConnectionPlaceholder` 展示 connecting、TOFU 与普通错误。pending pane 是纯前端
+瞬时状态，没有真实 `session_id`，不进入 relay/uplink，也不能被其它客户端 attach；
+recovery 最多把它视为空 pane，绝不保存 attempt 或执行任务。
+
+完整数据流为：
+
+```text
+saved/ad-hoc intent
+  → App 创建 credential-free pending pane 并立即 gotoTab
+  → 进程内 attempt task 调用既有 Wails SSH binding
+  → unknown host key：同一 pane 展示并原样回送精确 (host, fingerprint)
+  → 成功：seed pendingLocalIds/localList
+  → 同一 pane 原位替换为 { sessionId, remote:false }
+  → 此时才挂载 TerminalView/xterm
+```
+
+ad-hoc 的 password/private key/passphrase 只存在 attempt controller 的私有内存 task；
+不会进入 pane/tab、可响应 view state、recovery、日志或 URL（返回编辑时可经 App 的临时
+内存 draft 回填当前挂载表单，关闭表单即清除）。`targetHopName` 单独保留后端使用的目标
+hop identity，不能拿展示 label 判断 ProxyJump prompt 属于目标还是中间跳板。关闭 pending
+pane/tab、重试换 generation 或 App unmount 都会使旧调用失效；失效调用若迟到成功，必须
+立即 `CloseSession(session_id)`，失败时做有上限的重试，并在 `LIST_RESP` 确认残留后继续
+清理；不得写入 `localList` 或重新创建 UI。saved-host terminal 的 TOFU 从主机面板移到该
+标签页流程；端口转发与 SFTP 继续使用各自原有 TOFU 队列/弹窗。
+
+### 流 7：桌面顶层 SFTP 工作区
 
 SFTP 是 desktop-only 的固定顶层 view，不属于终端 `Tab[]`，不参与终端编号、关闭或
 拖拽排序。`App.vue` 用单一 `mainView = terminal | sftp | admin` 切换主区域；SFTP

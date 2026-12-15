@@ -20,9 +20,11 @@ describe("PaneGrid terminal identity", () => {
     expect(source).toMatch(/\.pane-theme-menu\s+:deep\(\.menu-with-previews\)\s*\{\s*width:\s*100%;\s*\}/);
   });
 
-  test("keys each pane by session identity with an empty-cell fallback", () => {
+  test("keys each pane by pending attempt, then session identity, with an empty-cell fallback", () => {
     expect(source).toMatch(/function paneKey\(pane: Pane, idx: number\): string/);
-    expect(source).toMatch(/return pane\.sessionId \?\? `empty-\$\{idx\}`/);
+    expect(source).toMatch(
+      /return pane\.pendingSSH \? `ssh-\$\{pane\.pendingSSH\.attemptId\}` : \(pane\.sessionId \?\? `empty-\$\{idx\}`\)/,
+    );
     expect(source).toContain(':key="paneKey(pane, idx)"');
     expect(source).not.toContain(':key="idx"');
   });
@@ -660,5 +662,44 @@ describe("PaneGrid remote connection placeholder", () => {
     const wrapper = mountWaiting("initializing", false, null);
     expect(wrapper.text()).toContain("[empty pane");
     expect(wrapper.find('[data-testid="remote-connection-placeholder"]').exists()).toBe(false);
+  });
+});
+
+describe("PaneGrid pending SSH connection", () => {
+  test("renders the connection page before xterm and forwards its actions", async () => {
+    const wrapper = mount(PaneGrid, {
+      props: {
+        tab: {
+          id: "ssh-waiting", layout: "single", activePaneIdx: 0,
+          panes: [{
+            sessionId: null,
+            remote: false,
+            pendingSSH: { attemptId: "attempt-1", label: "aws" },
+          }],
+          colRatio: 0.5, rowRatio: 0.5,
+        } as Tab,
+        endpointFor: () => null,
+        sessionInfoFor: () => null,
+        sshConnectionFor: () => ({
+          attemptId: "attempt-1",
+          sourceKind: "saved" as const,
+          label: "aws",
+          targetHopName: "aws",
+          endpoint: "ubuntu@18.143.159.128:22",
+          phase: "confirm-host-key" as const,
+          startedAt: Date.now(),
+          prompt: { host: "18.143.159.128:22", fingerprint: "SHA256:abc", hopIndex: 0, hopName: "aws" },
+        }),
+        active: true,
+        terminalTheme: {},
+        commandNotifyThresholdSec: 10,
+      },
+    });
+
+    expect(wrapper.find('[data-test="ssh-connection-placeholder"]').exists()).toBe(true);
+    expect(wrapper.findComponent({ name: "TerminalView" }).exists()).toBe(false);
+    expect(wrapper.find(".pane-theme-picker").exists()).toBe(false);
+    await wrapper.get('[data-test="ssh-connection-accept"]').trigger("click");
+    expect(wrapper.emitted("ssh-accept")).toEqual([["attempt-1"]]);
   });
 });

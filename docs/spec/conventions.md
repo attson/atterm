@@ -799,6 +799,25 @@ Linux `spd-say` 只能经 stdin 传文本，stderr 不回显；原生错误向�
 修改此功能时同时检查共享前端、Wails service、Capacitor 显式注册、macOS usage strings
 和平台后端，文件入口见 `.claude/skills/atterm-map/SKILL.md`。
 
+### SSH 手动建连标签页
+
+- saved-host 与 ad-hoc 的手动 terminal open 必须先创建 credential-free pending pane，并
+  立即切到该 tab；真实 `TerminalView` / xterm 只能在 Wails binding 返回真实
+  `session_id`、App 原位替换 pane 后挂载。不得让主机管理面板或 ad-hoc 表单等待完整握手。
+- pending `Pane` 只允许保存 `attemptId` 与安全显示 label；响应式 view state 只允许 label、
+  endpoint、目标 hop identity、phase、startedAt、结构化 host-key prompt 和安全错误文案。完整
+  `SSHConnectReq`、password、private key、passphrase 只能存在 controller 私有内存 task，
+  禁止进入 pane/tab、响应式 view state、recovery snapshot、local/session storage、日志或
+  URL。唯一允许的组件边界是用户主动返回编辑时，App 通过临时内存
+  `sshDialogDraft → NewSshDialog.initialRequest` 回填当前挂载的表单；关闭表单即清除。
+- TOFU Accept 必须使用当前 prompt 中后端给出的精确 `(host, fingerprint)`，两个字段原样
+  一次性回送；禁止从表单 host、saved-host endpoint、alias 或 jump 配置重建。Retry 从空
+  accepted pair 重跑；缺 host、host-key mismatch 与普通错误不得提供 Accept。
+- pane/tab 关闭、Retry generation 淘汰或 App unmount 后，迟到 rejection 直接丢弃；迟到
+  success 必须 `CloseSession(session_id)`，且不得进入 `pendingLocalIds`、`localList` 或 pane。
+- saved-host terminal 使用这套标签页 TOFU；端口转发与 SFTP 保持独立既有 TOFU 状态机，
+  不得为了复用 terminal attempt 而改变其弹窗、队列或 exact-pair 行为。
+
 ### SSH 用户输入历史
 
 saved-host 与 ad-hoc SSH 都不注入远端 shell integration，也不读取远端 shell 的

@@ -63,6 +63,8 @@ import {
   getAutoCheckUpdates,
   listShells,
   newSession,
+  newSshSession,
+  newSshSessionByID,
   listRemoteSessions,
   getTaskSidebarCollapsed,
   setTaskSidebarCollapsed,
@@ -70,6 +72,7 @@ import {
   getRecoveryDialogEnabled,
   type MarkSessionsSeenOpts,
   type RecoverySnapshot,
+  type SSHConnectReq,
 } from "./lib/api";
 import type { Endpoint, RelayConfig, RelayMe, StartupError, UpdateState } from "./lib/api";
 import { saveRelayConfig, clearRelayConfig } from "@webshared/api/relay-config";
@@ -105,6 +108,11 @@ import {
 import { useI18n } from "./i18n/useI18n";
 import type { MessageKey } from "./i18n";
 import type { SnippetSessionTargetRegistry } from "./lib/snippetSessionTargets";
+import {
+  createSSHConnectionAttempts,
+  type SSHConnectionSource,
+  type SSHConnectionViewState,
+} from "./lib/sshConnectionAttempts";
 
 const props = defineProps<{
   sftpWorkspace?: Component;
@@ -249,7 +257,7 @@ function onPaneDropSession(t: Tab, payload: { paneIdx: number; sessionId: string
 
   // Dropping onto an empty slot needs no split — that slot is the destination.
   const onto = t.panes[payload.paneIdx];
-  const targetIdx = onto && !onto.sessionId ? payload.paneIdx : null;
+  const targetIdx = onto && !onto.sessionId && !onto.pendingSSH ? payload.paneIdx : null;
   if (targetIdx === null) {
     // Splitting is what the drop means: the pane the user aimed at keeps its
     // session and the dragged one lands in the slot that opens up beside it.
@@ -418,6 +426,78 @@ const quitDialogOpen = ref(false);
 const showSshDialog = ref(false);
 const showSshHosts = ref(false);
 const sshHostEditID = ref("");
+const sshDialogDraft = ref<SSHConnectReq>();
+
+interface StaleSSHCleanupState {
+  attempts: number;
+  confirmedPresent: boolean;
+  inFlight?: Promise<void>;
+}
+
+const STALE_SSH_CLOSE_INITIAL_ATTEMPTS = 3;
+const STALE_SSH_CLOSE_MAX_ATTEMPTS = 5;
+const staleSSHCleanup = new Map<string, StaleSSHCleanupState>();
+
+// A canceled SSH dial can still succeed because Wails Promises are not
+// cancellable. Close it repeatedly, and retain failures so a later LIST_RESP
+// that proves the session exists grants two more bounded attempts.
+function closeStaleSSHSession(sessionId: string): Promise<void> {
+  let state = staleSSHCleanup.get(sessionId);
+  if (!state) {
+    state = {
+      attempts: 0,
+      confirmedPresent: localList.value.some((session) => session.id === sessionId),
+    };
+    staleSSHCleanup.set(sessionId, state);
+  }
+  if (state.inFlight) return state.inFlight;
+
+  const run = (async () => {
+    let lastError: unknown;
+    while (state!.attempts < (
+      state!.confirmedPresent ? STALE_SSH_CLOSE_MAX_ATTEMPTS : STALE_SSH_CLOSE_INITIAL_ATTEMPTS
+    )) {
+      state!.attempts++;
+      try {
+        await closeSession(sessionId);
+        staleSSHCleanup.delete(sessionId);
+        pendingLocalIds.delete(sessionId);
+        const nextLocal = localList.value.filter((session) => session.id !== sessionId);
+        if (nextLocal.length !== localList.value.length) {
+          localList.value = nextLocal;
+          refreshVisibleRemoteSessions();
+        }
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? new Error("failed to close stale SSH session");
+  })();
+  state.inFlight = run;
+  void run.finally(() => {
+    if (state?.inFlight === run) state.inFlight = undefined;
+  }).catch(() => undefined);
+  return run;
+}
+
+function confirmStaleSSHSession(sessionId: string): void {
+  const state = staleSSHCleanup.get(sessionId);
+  if (!state) return;
+  state.confirmedPresent = true;
+  void closeStaleSSHSession(sessionId).catch(() => undefined);
+}
+
+const sshAttempts = createSSHConnectionAttempts({
+  connectSaved: newSshSessionByID,
+  connectAdHoc: newSshSession,
+  closeSession: closeStaleSSHSession,
+  onConnected: completeSshAttempt,
+});
+
+function sshConnectionFor(attemptId: string): SSHConnectionViewState | null {
+  return sshAttempts.states.get(attemptId) ?? null;
+}
 
 function openSshHosts() {
   sshHostEditID.value = "";
@@ -873,6 +953,7 @@ function applyLocalSessions(sessions: SessionInfo[]) {
   localList.value = merged.localList;
   pendingLocalIds.clear();
   for (const id of merged.pending) pendingLocalIds.add(id);
+  for (const session of sessions) confirmStaleSSHSession(session.id);
   refreshVisibleRemoteSessions();
   sweepMissingSessions(snap);
   if (status.value !== "ready") status.value = "ready";
@@ -1307,44 +1388,108 @@ async function startNewTab() {
   }
 }
 
-// openSshTab seeds the freshly-adopted SSH session into localList (it is an
-// AdoptSession-backed session on this host, so it surfaces in the local list)
-// and opens it in a new single-pane tab — mirroring startNewTab's tail.
-function openSshTab(sessionId: string) {
-  pendingLocalIds.add(sessionId);
-  if (!localList.value.some((s) => s.id === sessionId)) {
-    const dims = predictCellDims("single");
-    localList.value = [
-      ...localList.value,
-      {
-        id: sessionId,
-        command: "ssh",
-        cwd: "",
-        title: "ssh",
-        cols: dims.cols,
-        rows: dims.rows,
-        started_at: Math.floor(Date.now() / 1000),
-        host_id: localHostID.value,
-      },
-    ];
-  }
+function openPendingSshTab(source: SSHConnectionSource) {
+  const attemptId = sshAttempts.start(source);
   const id = newId();
   tabs.value.push({
     id,
     layout: "single",
-    panes: [{ sessionId, remote: false }],
+    panes: [{
+      sessionId: null,
+      remote: false,
+      pendingSSH: { attemptId, label: source.label },
+    }],
     activePaneIdx: 0,
     colRatio: RATIO_DEFAULT,
     rowRatio: RATIO_DEFAULT,
   });
-  gotoTab(id);
-}
-
-function onSshConnected(sessionId: string) {
   showSshDialog.value = false;
   showSshHosts.value = false;
   sshHostEditID.value = "";
-  openSshTab(sessionId);
+  sshDialogDraft.value = undefined;
+  gotoTab(id);
+}
+
+function onSavedSshConnect(intent: { hostId: string; label: string; targetHopName: string; endpoint: string }) {
+  openPendingSshTab({ kind: "saved", ...intent });
+}
+
+function onAdHocSshConnect(request: SSHConnectReq) {
+  const host = request.host.trim();
+  const user = request.user.trim();
+  const port = request.port?.trim() || "22";
+  openPendingSshTab({
+    kind: "adhoc",
+    request,
+    label: user ? `${user}@${host}` : host,
+    targetHopName: host,
+    endpoint: `${host}:${port}`,
+  });
+}
+
+function completeSshAttempt(attemptId: string, sessionId: string) {
+  for (const tab of tabs.value) {
+    const paneIdx = tab.panes.findIndex((pane) => pane.pendingSSH?.attemptId === attemptId);
+    if (paneIdx < 0) continue;
+
+    const label = tab.panes[paneIdx].pendingSSH?.label || "ssh";
+    pendingLocalIds.add(sessionId);
+    if (!localList.value.some((session) => session.id === sessionId)) {
+      const dims = predictCellDims(tab.layout);
+      localList.value = [
+        ...localList.value,
+        {
+          id: sessionId,
+          command: "ssh",
+          cwd: "",
+          title: label,
+          cols: dims.cols,
+          rows: dims.rows,
+          started_at: Math.floor(Date.now() / 1000),
+          host_id: localHostID.value,
+        },
+      ];
+    }
+    tab.panes[paneIdx] = { sessionId, remote: false };
+    return;
+  }
+
+  // The backend completed after its pane disappeared through a path the
+  // controller could not observe. Never leave that adopted SSH session alive
+  // or let a later LIST_RESP resurrect it in the sidebar.
+  void closeStaleSSHSession(sessionId).catch(() => undefined);
+}
+
+function pendingSshPaneLocation(attemptId: string): { tab: Tab; paneIdx: number } | null {
+  for (const tab of tabs.value) {
+    const paneIdx = tab.panes.findIndex((pane) => pane.pendingSSH?.attemptId === attemptId);
+    if (paneIdx >= 0) return { tab, paneIdx };
+  }
+  return null;
+}
+
+function cancelSshAttempt(attemptId: string) {
+  const location = pendingSshPaneLocation(attemptId);
+  if (!location) {
+    sshAttempts.cancel(attemptId);
+    return;
+  }
+  closePaneAt(location.tab, location.paneIdx);
+}
+
+function editSshAttempt(attemptId: string) {
+  const draft = sshAttempts.takeAdHocDraft(attemptId);
+  const savedHostID = sshAttempts.savedHostId(attemptId);
+  const location = pendingSshPaneLocation(attemptId);
+  if (location) closePaneAt(location.tab, location.paneIdx, { detachOnly: true });
+  else sshAttempts.cancel(attemptId);
+
+  if (draft) {
+    sshDialogDraft.value = draft;
+    showSshDialog.value = true;
+  } else if (savedHostID) {
+    openSshHostEditor(savedHostID);
+  }
 }
 
 async function onSplit(dir: SplitDir) {
@@ -1401,6 +1546,7 @@ type CloseTabOptions = {
 
 function closePaneAt(t: Tab, idx: number, opts?: CloseTabOptions) {
   const target = t.panes[idx];
+  if (target?.pendingSSH) sshAttempts.cancel(target.pendingSSH.attemptId);
   // In single layout closePane() keeps the pane's sessionId and returns
   // closeTab:true; let closeTab() below handle the local kill so we don't
   // duplicate the RPC or the optimistic localList drop.
@@ -1438,6 +1584,10 @@ function optimisticallyDropLocalSession(sid: string) {
 function closeTab(id: string, opts?: CloseTabOptions) {
   const plan = computeCloseTabState(tabs.value, localList.value, currentTabId.value, id, opts);
   if (!plan) return;
+  const closingTab = tabs.value.find((tab) => tab.id === id);
+  for (const pane of closingTab?.panes ?? []) {
+    if (pane.pendingSSH) sshAttempts.cancel(pane.pendingSSH.attemptId);
+  }
   for (const sid of plan.localIdsToClose) pendingLocalIds.delete(sid);
   // Optimistic UI: drop the tab and its local sessions from the visible state
   // right away so the sidebar and tabbar reflect the intent before the Go
@@ -1647,6 +1797,7 @@ const tabSummaries = computed(() =>
     return {
       id: t.id,
       layout: t.layout,
+      pendingLabel: active?.pendingSSH?.label,
       activeSession: info ?? fallback,
       activeRemote: !!active?.remote,
       paneCount: t.panes.length,
@@ -2034,6 +2185,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  sshAttempts.dispose();
   quitListenerOff?.();
   quitListenerOff = null;
   notificationClickListenerOff?.();
@@ -2158,6 +2310,7 @@ defineExpose({ me });
             :pause-remote-subscriptions-in-background="pauseRemoteSubscriptionsInBackground"
             :session-info-for="paneSessionInfo"
             :viewer-count-for="viewerCountFor"
+            :ssh-connection-for="sshConnectionFor"
             :active="t.id === currentTabId"
             :terminal-theme-id="currentTerminalThemeID"
             :terminal-theme="currentTerminalTheme.xtermTheme"
@@ -2170,6 +2323,10 @@ defineExpose({ me });
             @drop-session="(p) => onPaneDropSession(t, p)"
             @detach-session="onDetachSessionToTab"
             @open-connection-settings="openRemoteConnectionSettings"
+            @ssh-accept="sshAttempts.accept"
+            @ssh-retry="sshAttempts.retry"
+            @ssh-cancel="cancelSshAttempt"
+            @ssh-edit="editSshAttempt"
             @toast="showToast"
             @terminal-theme-changed="onToolbarThemeChanged"
             @update:col-ratio="(r) => { t.colRatio = r; }"
@@ -2217,13 +2374,14 @@ defineExpose({ me });
     />
     <NewSshDialog
       v-if="showSshDialog"
-      @connected="onSshConnected"
-      @cancel="showSshDialog = false"
+      :initial-request="sshDialogDraft"
+      @connect="onAdHocSshConnect"
+      @cancel="showSshDialog = false; sshDialogDraft = undefined"
     />
     <SshHostsPanel
       v-if="showSshHosts"
       :edit-host-id="sshHostEditID || undefined"
-      @connected="onSshConnected"
+      @connect="onSavedSshConnect"
       @close="closeSshHosts"
     />
     <ConfirmQuitDialog

@@ -2,6 +2,7 @@
 import { errText, logWarn } from "../../lib/log";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import {
+  Check,
   ChevronsDownUp,
   MoreHorizontal,
   PanelLeftClose,
@@ -156,7 +157,13 @@ watch(
   { immediate: true },
 );
 
+watch(
+  () => !props.context.activeIsRemote.value && tabsState.value.tabs.some((tab) => tab.dirty),
+  (dirty) => { store.dirtyLocalEditor = dirty; },
+);
+
 onBeforeUnmount(() => {
+  store.dirtyLocalEditor = false;
   fs.value?.dispose?.();
   fs.value = null;
 });
@@ -411,6 +418,30 @@ const activePath = computed(() =>
 const showHidden = computed(() => store.cfg?.fileExplorer.showHidden ?? false);
 const showLineNumbers = computed(() => store.cfg?.fileExplorer.showLineNumbers ?? false);
 
+const panelPerSession = computed(() => store.cfg?.fileExplorer.panelPerSession ?? false);
+const panelHidden = computed(() =>
+  panelPerSession.value && store.isPanelCollapsed(props.context.activeSessionId.value),
+);
+
+async function selectPanelScope(perSession: boolean) {
+  headerMenuOpen.value = false;
+  if (!store.cfg || perSession === panelPerSession.value) return;
+  // This menu is only reachable in an expanded panel. Preserve that state
+  // for the session that opened it, even if focus changes during the save.
+  const sessionId = props.context.activeSessionId.value;
+  const seed = perSession && !store.expandedPanelSessions.has(sessionId);
+  if (seed) store.expandedPanelSessions.add(sessionId);
+  const next = JSON.parse(JSON.stringify(store.cfg));
+  next.fileExplorer.panelPerSession = perSession;
+  if (!perSession) next.fileExplorer.panelCollapsed = false;
+  try {
+    await store.save(next);
+  } catch (err) {
+    if (seed) store.expandedPanelSessions.delete(sessionId);
+    props.context.showToast(errText(err));
+  }
+}
+
 // Both view toggles are driven from the file tree's context menu; the config
 // write lives here so FileTree stays purely props-in / events-out.
 async function saveViewOption(key: "showHidden" | "showLineNumbers", value: boolean) {
@@ -484,11 +515,12 @@ const explorerTheme = computed<"dimmed" | "light">(() =>
             :aria-label="t('plugins.fileExplorer.hideTree')"
             @click="treeHidden = true"
           ><PanelLeftClose :size="14" :stroke-width="1.5" /></button>
-          <div class="header-menu-shell">
+          <div class="header-menu-shell" @keydown.esc.stop="headerMenuOpen = false">
             <button
               class="toolbar-btn"
               type="button"
               data-test="file-actions-menu"
+              :aria-expanded="headerMenuOpen"
               v-tooltip="t('plugins.fileExplorer.moreActions')"
               :aria-label="t('plugins.fileExplorer.moreActions')"
               @click.stop="headerMenuOpen = !headerMenuOpen"
@@ -511,6 +543,17 @@ const explorerTheme = computed<"dimmed" | "light">(() =>
                 <component :is="pinned !== null ? PinOff : Pin" :size="14" :stroke-width="1.5" />
                 {{ pinned !== null ? t("plugins.fileExplorer.unpinFollow") : t("plugins.fileExplorer.pinCurrentCwd") }}
               </button>
+              <div class="panel-scope" role="group" :aria-label="t('plugins.fileExplorer.panelVisibility')">
+                <div class="scope-label">{{ t("plugins.fileExplorer.panelVisibility") }}</div>
+                <button type="button" data-test="panel-scope-global" :aria-pressed="!panelPerSession" @click="selectPanelScope(false)">
+                  <Check :size="14" aria-hidden="true" />
+                  {{ t("plugins.fileExplorer.followGlobal") }}
+                </button>
+                <button type="button" data-test="panel-scope-session" :aria-pressed="panelPerSession" @click="selectPanelScope(true)">
+                  <Check :size="14" aria-hidden="true" />
+                  {{ t("plugins.fileExplorer.followSession") }}
+                </button>
+              </div>
             </div>
           </div>
         </header>
@@ -534,7 +577,7 @@ const explorerTheme = computed<"dimmed" | "light">(() =>
         </div>
         <div class="tree-scroll">
           <FileTree
-            v-if="root && fs"
+            v-if="!panelHidden && root && fs"
             ref="fileTreeRef"
             :key="fsGeneration"
             :fs="fs"
@@ -600,7 +643,7 @@ const explorerTheme = computed<"dimmed" | "light">(() =>
       @resolve="resolveConfirmClose"
     />
     <FileSearchPalette
-      v-if="searchOpen && root && fs"
+      v-if="!panelHidden && searchOpen && root && fs"
       :fs="fs"
       :root="root"
       :show-hidden="showHidden"
@@ -708,6 +751,9 @@ const explorerTheme = computed<"dimmed" | "light">(() =>
 }
 .header-menu button:hover { background: var(--ed-row-hover, rgba(173, 186, 199, 0.1)); }
 .header-menu button:disabled { opacity: 0.45; cursor: default; }
+.panel-scope { margin-top: 4px; border-top: 1px solid var(--ed-border); }
+.scope-label { padding: 7px 8px 3px; color: var(--ed-muted); }
+.panel-scope button[aria-pressed="false"] svg { visibility: hidden; }
 .upload-input {
   position: absolute;
   width: 1px;

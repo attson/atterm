@@ -48,6 +48,7 @@ type FileExplorerConfig struct {
 	Enabled         bool    `json:"enabled"`
 	PanelWidthPx    int     `json:"panelWidthPx"`
 	PanelCollapsed  bool    `json:"panelCollapsed"`
+	PanelPerSession bool    `json:"panelPerSession"`
 	InnerTreeRatio  float64 `json:"innerTreeRatio"`
 	ShowHidden      bool    `json:"showHidden"`
 	ShowLineNumbers bool    `json:"showLineNumbers"`

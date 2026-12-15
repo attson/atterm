@@ -842,15 +842,6 @@ const pluginContext = createPluginContext({
 });
 provide("atterm:pluginContext", pluginContext);
 
-const {
-  panelWidth,
-  panelCollapsed,
-  togglePanel,
-  onPanelResizeDown,
-  rightPanelHasPlugin,
-  fileExplorerTheme,
-} = usePluginPanel({ terminalThemeId: currentTerminalThemeID });
-
 // Sessions visible across all current tabs (drives local sweep + remote-discover panel).
 const allUsedSessionIds = computed(() => {
   const s = new Set<string>();
@@ -858,6 +849,21 @@ const allUsedSessionIds = computed(() => {
   return s;
 });
 const openSessionIds = computed(() => Array.from(allUsedSessionIds.value));
+
+const {
+  panelWidth,
+  panelCollapsed,
+  panelMounted,
+  togglePanel,
+  onPanelResizeDown,
+  rightPanelHasPlugin,
+  fileExplorerTheme,
+} = usePluginPanel({
+  terminalThemeId: currentTerminalThemeID,
+  activeSessionId: pluginContext.activeSessionId,
+  activeIsRemote: pluginContext.activeIsRemote,
+  openSessionIds: allUsedSessionIds,
+});
 
 function endpointFor(pane: Pane): Endpoint | null {
   if (pane.peerDirect) return null;
@@ -2339,11 +2345,10 @@ defineExpose({ me });
         <button class="panel-toggle" @click="togglePanel" v-tooltip="panelCollapsed ? i18nT('app.showPanel') : i18nT('app.hidePanel')">
           {{ panelCollapsed ? '‹' : '›' }}
         </button>
-        <template v-if="!panelCollapsed">
-          <div class="right-resizer" @mousedown="onPanelResizeDown" />
-          <PluginHost slot-id="right-panel" :context="pluginContext" class="right-panel"
-                      :style="{ flex: '0 0 ' + panelWidth + 'px' }" />
-        </template>
+        <div v-if="!panelCollapsed" class="right-resizer" @mousedown="onPanelResizeDown" />
+        <PluginHost v-if="panelMounted" v-show="!panelCollapsed" slot-id="right-panel"
+                    :context="pluginContext" class="right-panel"
+                    :style="{ flex: '0 0 ' + panelWidth + 'px' }" />
       </template>
     </div>
     <!-- Bottom-toolbar plugins (Quick Input) live at the app root so a single

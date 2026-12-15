@@ -32,6 +32,9 @@ export const en = {
   sftp: {
     source: "File source",
     localMachine: "Local machine",
+    searchHosts: "Search hosts, groups, or tags",
+    ungroupedHosts: "Ungrouped",
+    noMatchingHosts: "No matching hosts",
     path: "Path",
     filter: "Filter this folder",
     actions: "Actions",

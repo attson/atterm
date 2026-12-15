@@ -34,6 +34,9 @@ export const zhCN = {
   sftp: {
     source: "文件来源",
     localMachine: "本机",
+    searchHosts: "搜索主机、分组或标签",
+    ungroupedHosts: "未分组",
+    noMatchingHosts: "没有匹配的主机",
     path: "路径",
     filter: "筛选当前目录",
     actions: "操作",

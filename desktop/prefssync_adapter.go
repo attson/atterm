@@ -40,6 +40,10 @@ func marshalPtr[T any](p *T) (json.RawMessage, bool) {
 }
 
 func (a *appConfigAdapter) ReadValue(key string) (json.RawMessage, bool) {
+	if key == "ssh_hosts_encrypted" {
+		a.store.sshMu.Lock()
+		defer a.store.sshMu.Unlock()
+	}
 	c := a.store.Get()
 	switch key {
 	case "locale_preference":
@@ -128,6 +132,10 @@ func (a *appConfigAdapter) ReadValue(key string) (json.RawMessage, bool) {
 }
 
 func (a *appConfigAdapter) WriteValue(key string, value json.RawMessage) error {
+	if key == "ssh_hosts_encrypted" {
+		a.store.sshMu.Lock()
+		defer a.store.sshMu.Unlock()
+	}
 	c := a.store.Get()
 	if handled, err := applyPortableConfigValue(&c, key, value); handled || err != nil {
 		if err != nil {

@@ -129,3 +129,22 @@ func TestRevealSSHKeyUnknownID(t *testing.T) {
 		t.Fatal("expected an error for an unknown key id")
 	}
 }
+
+func TestSSHKeyStatuses(t *testing.T) {
+	a := newKeysTestApp(t)
+	cfg := a.cfgStore.Get()
+	cfg.SSHKeys = []SSHKey{{ID: "missing"}, {ID: "ok"}, {ID: "broken"}}
+	if err := a.cfgStore.Set(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := sshKeySecretSlot("ok").Save(sshKeySecret{PrivateKey: "secret", Passphrase: "secret-pass"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := safekeyring.Set(sshKeyService(), "broken", "not-json"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(a.SSHKeyStatuses())
+	if err != nil || string(got) != `{"broken":"error","missing":"missing","ok":"present"}` {
+		t.Fatal("expected only key IDs and statuses")
+	}
+}

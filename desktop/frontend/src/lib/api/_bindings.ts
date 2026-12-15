@@ -389,7 +389,30 @@ export interface TermiusImportPreview {
   snippets: TermiusSnippetPreview[];
 }
 
+export interface TermiusKeyChoice {
+  source_id: string;
+  action: "replace" | "keep" | "skip";
+  target_id?: string;
+}
+
+export interface TermiusKeyConflict {
+  source_id: string;
+  name: string;
+  key_type: string;
+  fingerprint: string;
+  targets: {
+    id: string;
+    key_type: string;
+    fingerprint: string;
+    hosts: string[] | null;
+    reused: boolean;
+  }[];
+  skip_hosts: string[] | null;
+}
+
 export interface TermiusImportReport {
+  review_id?: string;
+  conflicts?: TermiusKeyConflict[];
   hosts: number;
   keys: number;
   snippets: number;
@@ -895,9 +918,11 @@ export interface AppBindings {
   SelectTermiusDirectory(): Promise<string>;
   PreviewTermiusImport(path: string, localKey: string): Promise<TermiusImportPreview>;
   CancelTermiusImport(token: string): Promise<void>;
+  ResolveTermiusImport(token: string, reviewID: string, choices: TermiusKeyChoice[]): Promise<TermiusImportReport>;
   ImportTermius(token: string, hostIDs: string[], keyIDs: string[], snippetIDs: string[]): Promise<TermiusImportReport>;
   PreviewSSHConfigImport(): Promise<SSHConfigImportPreview>;
   ImportSSHHosts(hosts: SSHHost[]): Promise<number>;
+  SSHKeyStatuses(): Promise<Record<string, string>>;
   ListSSHKeys(): Promise<SSHKey[]>;
   AddSSHKey(name: string, privateKeyPEM: string, passphrase: string): Promise<SSHKey>;
   UpdateSSHKey(id: string, name: string, privateKeyPEM: string, passphrase: string): Promise<void>;

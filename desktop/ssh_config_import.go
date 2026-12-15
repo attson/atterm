@@ -196,6 +196,8 @@ func (a *App) ImportSSHHosts(hosts []SSHHost) (int, error) {
 	if a.cfgStore == nil {
 		return 0, fmt.Errorf("config store not ready")
 	}
+	a.cfgStore.sshMu.Lock()
+	defer a.cfgStore.sshMu.Unlock()
 	cfg := a.cfgStore.Get()
 
 	byAlias := make(map[string]int, len(cfg.SSHHosts))

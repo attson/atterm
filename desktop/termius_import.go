@@ -21,6 +21,7 @@ type termiusImportState struct {
 	token   string
 	expires time.Time
 	data    *termius.Data
+	review  *termiusReview
 }
 
 // TermiusHostPreview contains metadata only; secrets stay in the Go process.
@@ -68,10 +69,12 @@ type TermiusImportPreview struct {
 
 // TermiusImportReport distinguishes additions from hosts preserved on re-import.
 type TermiusImportReport struct {
-	Hosts    int `json:"hosts"`
-	Keys     int `json:"keys"`
-	Snippets int `json:"snippets"`
-	Skipped  int `json:"skipped"`
+	Hosts     int                  `json:"hosts"`
+	Keys      int                  `json:"keys"`
+	Snippets  int                  `json:"snippets"`
+	Skipped   int                  `json:"skipped"`
+	ReviewID  string               `json:"review_id,omitempty"`
+	Conflicts []TermiusKeyConflict `json:"conflicts,omitempty"`
 }
 
 // DiscoverTermiusProfiles keeps side-by-side installation selection explicit.
@@ -329,6 +332,10 @@ func termiusSnippetStatus(source termius.Snippet, current []Snippet) (Snippet, b
 // ImportTermius consumes a preview once. Validation precedes consumption; a
 // failed write rolls back new credentials and makes the snapshot retryable.
 func (a *App) ImportTermius(token string, hostIDs, keyIDs, snippetIDs []string) (TermiusImportReport, error) {
+	return a.importTermius(token, hostIDs, keyIDs, snippetIDs, nil, nil)
+}
+
+func (a *App) importTermius(token string, hostIDs, keyIDs, snippetIDs []string, review *termiusReview, choices []TermiusKeyChoice) (TermiusImportReport, error) {
 	var report TermiusImportReport
 	state := a.termiusImport.Load()
 	if state == nil || state.data == nil || state.token != token || time.Now().After(state.expires) {
@@ -336,6 +343,11 @@ func (a *App) ImportTermius(token string, hostIDs, keyIDs, snippetIDs []string) 
 	}
 	if a.cfgStore == nil {
 		return report, errors.New("config store not ready")
+	}
+	a.cfgStore.sshMu.Lock()
+	defer a.cfgStore.sshMu.Unlock()
+	if review != nil && state.review != review {
+		return report, errTermiusReviewChanged
 	}
 	hosts := map[string]termius.Host{}
 	keys := map[string]termius.Key{}
@@ -462,10 +474,24 @@ func (a *App) ImportTermius(token string, hostIDs, keyIDs, snippetIDs []string) 
 			}
 		}
 	}
-	for id := range selectedKeys {
-		if _, e := termiusKeyFingerprint(keys[id]); e != nil {
-			return TermiusImportReport{}, e
+	plan, err := planTermiusKeys(cfg, state.data.Keys, selectedKeys, additions)
+	if err != nil {
+		return TermiusImportReport{}, err
+	}
+	if review != nil {
+		if !reflect.DeepEqual(review.conflicts, plan.conflicts) {
+			return TermiusImportReport{}, errTermiusReviewChanged
 		}
+		if err := plan.resolve(choices); err != nil {
+			return TermiusImportReport{}, err
+		}
+	} else if len(plan.conflicts) > 0 {
+		next := *state
+		next.review = &termiusReview{id: uuid.NewString(), hosts: hostIDs, keys: keyIDs, snippets: snippetIDs, conflicts: plan.conflicts}
+		if !a.termiusImport.CompareAndSwap(state, &next) {
+			return TermiusImportReport{}, errors.New("termius_preview_expired")
+		}
+		return TermiusImportReport{ReviewID: next.review.id, Conflicts: plan.conflicts}, nil
 	}
 	if !a.termiusImport.CompareAndSwap(state, nil) {
 		return TermiusImportReport{}, errors.New("termius_preview_expired")
@@ -484,26 +510,30 @@ func (a *App) ImportTermius(token string, hostIDs, keyIDs, snippetIDs []string) 
 		}
 		return TermiusImportReport{}, cause
 	}
-	existingKeys := map[string]string{}
-	for _, k := range cfg.SSHKeys {
-		if len(selectedKeys) == 0 {
-			break
+	// Don't store credentials included solely through a host the user skipped.
+	blocked := plan.skippedHosts(additions, plan.skip)
+	if len(blocked) > 0 {
+		selectedKeys = make(map[string]bool)
+		for _, id := range keyIDs {
+			selectedKeys[id] = true
 		}
-		sec, e := sshKeySecretSlot(k.ID).Load()
-		if e != nil {
-			return rollback(errors.New("termius_keychain_failed"))
-		}
-		if fp, e := termiusKeyFingerprint(termius.Key{PrivateKey: sec.PrivateKey, Passphrase: sec.Passphrase}); e == nil {
-			existingKeys[fp] = k.ID
+		for _, h := range additions {
+			if !blocked[h.ID] && h.KeyID != "" {
+				selectedKeys[h.KeyID] = true
+			}
 		}
 	}
+	existingKeys := plan.existing
 	keyMap := map[string]string{}
 	// Source ordering makes key allocation and test results independent of map iteration.
 	for _, k := range state.data.Keys {
 		if !selectedKeys[k.ID] {
 			continue
 		}
-		fp, _ := termiusKeyFingerprint(k)
+		fp := plan.fingerprint[k.ID]
+		if plan.skip[fp] {
+			continue
+		}
 		if id := existingKeys[fp]; id != "" {
 			keyMap[k.ID] = id
 			continue
@@ -512,22 +542,45 @@ func (a *App) ImportTermius(token string, hostIDs, keyIDs, snippetIDs []string) 
 		if e != nil {
 			return rollback(errors.New("termius_invalid_key"))
 		}
-		id := ulid.Make().String()
+		target, replace := plan.replace[fp]
+		id := target.ID
+		if !replace {
+			id = ulid.Make().String()
+		}
 		slot := sshKeySecretSlot(id)
+		undo := slot.Clear
+		if replace {
+			old, err := slot.Load()
+			if err != nil {
+				return rollback(errors.New("termius_keychain_failed"))
+			}
+			oldFP, err := termiusKeyFingerprint(termius.Key{PrivateKey: old.PrivateKey, Passphrase: old.Passphrase})
+			if err != nil || oldFP != target.Fingerprint {
+				return rollback(errTermiusReviewChanged)
+			}
+			undo = func() error { return slot.Save(old) }
+			for i := range cfg.SSHKeys {
+				if cfg.SSHKeys[i].ID == id {
+					cfg.SSHKeys[i].KeyType = keyType
+					break
+				}
+			}
+		} else {
+			cfg.SSHKeys = append(cfg.SSHKeys, SSHKey{ID: id, Name: termiusKeyName(k), KeyType: keyType})
+		}
 		if e = slot.Save(sshKeySecret{PrivateKey: k.PrivateKey, Passphrase: k.Passphrase}); e != nil {
 			return rollback(errors.New("termius_keychain_failed"))
 		}
-		cleanup = append(cleanup, slot.Clear)
-		name := k.Name
-		if name == "" {
-			name = "Termius"
-		}
-		cfg.SSHKeys = append(cfg.SSHKeys, SSHKey{ID: id, Name: name, KeyType: keyType})
+		cleanup = append(cleanup, undo)
 		keyMap[k.ID] = id
 		existingKeys[fp] = id
 		report.Keys++
 	}
 	for _, h := range additions {
+		if blocked[h.ID] {
+			report.Skipped++
+			continue
+		}
 		id := hostMap[h.ID]
 		host := SSHHost{ID: id, Alias: h.Name, Host: h.Address, Port: h.Port, User: h.Username, AuthKind: "password", Tags: h.Tags, GroupPath: append([]string{}, h.GroupPath...), Forwards: []ForwardRule{}, Proxy: termiusProxy(h.Proxy), ProxyJump: termiusJumpRoute(h, hostMap)}
 		if h.Proxy != nil {

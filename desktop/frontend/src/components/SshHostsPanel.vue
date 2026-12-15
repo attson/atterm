@@ -22,6 +22,7 @@ import {
   updateSSHHost,
   deleteSSHHost,
   listSSHKeys,
+  sshKeyStatuses,
   addSSHKey,
   updateSSHKey,
   deleteSSHKey,
@@ -55,6 +56,19 @@ const activeTab = ref<Tab>("hosts");
 
 const hosts = ref<SSHHost[]>([]);
 const keys = ref<SSHKey[]>([]);
+const keyStatuses = ref<Record<string, string>>({});
+watch([activeTab, keys], async ([tab, items], _, onCleanup) => {
+  keyStatuses.value = {};
+  if (tab !== "keys" || !items.length) return;
+  let current = true;
+  onCleanup(() => { current = false; });
+  try {
+    const statuses = await sshKeyStatuses();
+    if (current) keyStatuses.value = statuses;
+  } catch {
+    if (current) keyStatuses.value = Object.fromEntries(items.map(k => [k.id, "error"]));
+  }
+});
 const errorMsg = ref("");
 const query = ref("");
 const keyQuery = ref("");
@@ -1493,7 +1507,11 @@ function onPanelKeydown(event: KeyboardEvent) {
             <div class="card-glyph"><KeyRound :size="16" /></div>
             <div class="card-main">
               <div class="card-label">{{ k.name }}</div>
-              <div class="card-sub">{{ k.key_type ? t("ssh.keys.typeLabel", { type: k.key_type }) : t("ssh.keys.genericSubtitle") }}</div>
+              <div class="card-sub">
+                {{ k.key_type ? t("ssh.keys.typeLabel", { type: k.key_type }) : t("ssh.keys.genericSubtitle") }}
+                <span v-if="keyStatuses[k.id] === 'missing'" class="key-missing"> · {{ t("ssh.keys.missing") }}</span>
+                <span v-else-if="keyStatuses[k.id] === 'error'" class="key-unreadable"> · {{ t("ssh.keys.unreadable") }}</span>
+              </div>
             </div>
             <div class="card-actions">
               <button class="act hover-action" :data-test="`ssh-key-edit-${k.id}`" v-tooltip="t('ssh.edit')" :aria-label="t('ssh.edit')" @click.stop="openEditKey(k)"><Pencil :size="13" /></button>
@@ -2393,6 +2411,9 @@ function onPanelKeydown(event: KeyboardEvent) {
   .tunnel-list .card-main { grid-template-columns: minmax(0, 1fr); }
 }
 .fwd-card { align-items: flex-start; }
+.key-missing { color: var(--bad); }
+.key-unreadable { color: var(--warn); }
+.key-card .card-sub { white-space: normal; }
 .key-card:focus-visible, .fwd-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card .hover-action { visibility: hidden; }
 .card:hover .hover-action, .card:focus-within .hover-action { visibility: visible; }

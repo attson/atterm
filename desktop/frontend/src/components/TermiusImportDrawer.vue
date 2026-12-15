@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { FolderOpen, Search, KeyRound, LockKeyhole, X } from 'lucide-vue-next';
+import TermiusKeyConflictDialog from './TermiusKeyConflictDialog.vue';
 import SelectDropdown from './SelectDropdown.vue';
 import type { MessageKey } from '../i18n';
 import { useI18n } from '../i18n/useI18n';
 import { useOptionalPlatform } from '../platform';
 import {
-  cancelTermiusImport, discoverTermiusProfiles, importTermius,
+  cancelTermiusImport, discoverTermiusProfiles, importTermius, resolveTermiusImport,
   previewTermiusImport, selectTermiusDirectory,
-  type TermiusImportPreview, type TermiusImportReport,
+  type TermiusImportPreview, type TermiusImportReport, type TermiusKeyChoice, type TermiusKeyConflict,
 } from '../lib/api';
 
 const emit = defineEmits<{ close: []; imported: [report: TermiusImportReport] }>();
@@ -23,6 +24,7 @@ const selectedKeys = ref<string[]>([]);
 const selectedSnippets = ref<string[]>([]);
 const busy = ref(false);
 const importing = ref(false);
+const review = ref<{ id: string; conflicts: TermiusKeyConflict[] } | null>(null);
 const error = ref('');
 const query = ref('');
 type Section = 'hosts' | 'keys' | 'snippets';
@@ -121,6 +123,7 @@ function message(e: unknown): string {
     case 'termius_keychain_failed': return t('ssh.termius.keychainFailed');
     case 'termius_invalid_local_key': return t('ssh.termius.invalidLocalKey');
     case 'termius_dependency_conflict': return t('ssh.termius.dependencyConflict');
+    case 'termius_review_changed': return t('ssh.termius.reviewChanged');
     case 'termius_invalid_key': return t('ssh.termius.invalidKey');
     case 'termius_rollback_failed': return t('ssh.termius.rollbackFailed');
     default: return value;
@@ -170,13 +173,21 @@ async function scan() {
     if (alive && current === request) busy.value = false;
   }
 }
-async function confirm() {
+async function confirm(choices?: TermiusKeyChoice[]) {
   if (!preview.value || !canImport.value) return;
   busy.value = true;
   importing.value = true;
   error.value = '';
   try {
-    const report = await importTermius(preview.value.token, selectedHosts.value, selectedKeys.value, selectedSnippets.value);
+    const pending = review.value;
+    review.value = null;
+    const report = pending && choices
+      ? await resolveTermiusImport(preview.value.token, pending.id, choices)
+      : await importTermius(preview.value.token, selectedHosts.value, selectedKeys.value, selectedSnippets.value);
+    if (report.review_id && report.conflicts?.length) {
+      review.value = { id: report.review_id, conflicts: report.conflicts };
+      return;
+    }
     preview.value = null;
     if (report.snippets > 0) platform?.events.emit('quickTemplates:changed', null);
     emit('imported', report);
@@ -285,8 +296,10 @@ onBeforeUnmount(() => { alive = false; request++; discard(); localKey.value = ''
       <span v-if="preview" class="selection-count" aria-live="polite" data-test="termius-selection-count">{{ t('ssh.termius.selectedCount', { hosts: effectiveHosts.size, keys: keyCount, snippets: selectedSnippets.length }) }}</span>
       <button class="button" :disabled="importing" @click="close">{{ t('common.cancel') }}</button>
       <button v-if="preview" class="button" :disabled="busy" data-test="termius-back" @click="discard">{{ t('ssh.termius.rescan') }}</button>
-      <button v-if="preview" class="button primary" :disabled="!canImport" data-test="termius-confirm" @click="confirm">{{ importing ? t('ssh.configImport.importing') : t('ssh.termius.confirm') }}</button>
+      <button v-if="preview" class="button primary" :disabled="!canImport" data-test="termius-confirm" @click="confirm()">{{ importing ? t('ssh.configImport.importing') : t('ssh.termius.confirm') }}</button>
     </footer>
+    <TermiusKeyConflictDialog v-if="review" :conflicts="review.conflicts"
+      @cancel="review = null" @confirm="confirm" />
   </aside>
 </template>
 

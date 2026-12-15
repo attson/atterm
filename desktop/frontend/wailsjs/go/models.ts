@@ -2519,27 +2519,127 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class TermiusKeyTarget {
+	    id: string;
+	    key_type: string;
+	    fingerprint: string;
+	    hosts: string[];
+	    reused: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new TermiusKeyTarget(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.key_type = source["key_type"];
+	        this.fingerprint = source["fingerprint"];
+	        this.hosts = source["hosts"];
+	        this.reused = source["reused"];
+	    }
+	}
+	export class TermiusKeyConflict {
+	    source_id: string;
+	    name: string;
+	    key_type: string;
+	    fingerprint: string;
+	    targets: TermiusKeyTarget[];
+	    skip_hosts: string[];
+
+	    static createFrom(source: any = {}) {
+	        return new TermiusKeyConflict(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.source_id = source["source_id"];
+	        this.name = source["name"];
+	        this.key_type = source["key_type"];
+	        this.fingerprint = source["fingerprint"];
+	        this.targets = this.convertValues(source["targets"], TermiusKeyTarget);
+	        this.skip_hosts = source["skip_hosts"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class TermiusImportReport {
 	    hosts: number;
 	    keys: number;
 	    snippets: number;
 	    skipped: number;
-	
+	    review_id?: string;
+	    conflicts?: TermiusKeyConflict[];
+
 	    static createFrom(source: any = {}) {
 	        return new TermiusImportReport(source);
 	    }
-	
+
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.hosts = source["hosts"];
 	        this.keys = source["keys"];
 	        this.snippets = source["snippets"];
 	        this.skipped = source["skipped"];
+	        this.review_id = source["review_id"];
+	        this.conflicts = this.convertValues(source["conflicts"], TermiusKeyConflict);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class TermiusKeyChoice {
+	    source_id: string;
+	    action: string;
+	    target_id?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new TermiusKeyChoice(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.source_id = source["source_id"];
+	        this.action = source["action"];
+	        this.target_id = source["target_id"];
 	    }
 	}
-	
-	
-	
+
+
+
+
+
 	export class TranslateHTTPRequest {
 	    baseUrl: string;
 	    apiKey: string;

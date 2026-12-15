@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { reactive, ref } from "vue";
 import { usePlatform, type PluginModels } from '../platform'
 import type { PluginID } from "./types";
 
@@ -13,6 +13,18 @@ let unsubscribe: (() => void) | null = null;
 
 export const usePluginConfigStore = defineStore("pluginConfig", () => {
   const cfg = ref<PluginConfig | null>(null);
+  // The explorer unmounts on collapse. Keep open session IDs outside both
+  // the component and the config object that gets written to disk.
+  const expandedPanelSessions = reactive(new Set<string | null>());
+
+  const dirtyLocalEditor = ref(false);
+
+  function isPanelCollapsed(sessionId: string | null) {
+    const explorer = cfg.value?.fileExplorer;
+    return explorer?.panelPerSession
+      ? !expandedPanelSessions.has(sessionId)
+      : explorer?.panelCollapsed ?? true;
+  }
 
   async function load() {
     const platform = usePlatform();
@@ -52,5 +64,8 @@ export const usePluginConfigStore = defineStore("pluginConfig", () => {
     await save(next);
   }
 
-  return { cfg, load, save, isPluginEnabled, setEnabled };
+  return {
+    cfg, load, save, isPluginEnabled, setEnabled,
+    expandedPanelSessions, dirtyLocalEditor, isPanelCollapsed,
+  };
 });

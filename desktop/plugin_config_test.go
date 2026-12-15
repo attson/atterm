@@ -19,6 +19,9 @@ func TestPluginConfigDefaults(t *testing.T) {
 	if c.FileExplorer.PanelCollapsed {
 		t.Error("PanelCollapsed default should be false (expanded on enable)")
 	}
+	if c.FileExplorer.PanelPerSession {
+		t.Error("existing configurations should keep global panel visibility")
+	}
 	if c.FileExplorer.InnerTreeRatio != 0.3 {
 		t.Errorf("InnerTreeRatio default = %v, want 0.3", c.FileExplorer.InnerTreeRatio)
 	}
@@ -27,6 +30,7 @@ func TestPluginConfigDefaults(t *testing.T) {
 func TestPluginConfigJSONRoundtrip(t *testing.T) {
 	var orig PluginConfig
 	orig.applyDefaults()
+	orig.FileExplorer.PanelPerSession = true
 	data, err := json.Marshal(orig)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +39,7 @@ func TestPluginConfigJSONRoundtrip(t *testing.T) {
 	if err := json.Unmarshal(data, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back.FileExplorer.PanelWidthPx != 380 {
+	if back.FileExplorer.PanelWidthPx != 380 || !back.FileExplorer.PanelPerSession {
 		t.Fatalf("roundtrip mangled FileExplorer: %+v", back.FileExplorer)
 	}
 }

@@ -15,16 +15,15 @@ import { useResizer } from "../plugins/useResizer";
  * the file explorer when the terminal asks to reveal a path — this keeps
  * every "the right panel needs to be visible" trigger in one place.
  *
- * The terminal theme id is passed in as a ref because it is owned by
- * App.vue (both the local reactive source and the persisted setter live
- * there). Everything else the composable can source from the plugin +
- * file-reveal Pinia stores directly.
+ * App owns the theme, focused session and set of sessions still in tabs.
  */
 export interface UsePluginPanel {
   /** Effective panel width (drag override if dragging, else persisted). */
   panelWidth: ComputedRef<number>;
-  /** Writable — set to true/false to collapse/expand and persist. */
+  /** Writes to the active session or the global plugin preference. */
   panelCollapsed: WritableComputedRef<boolean>;
+  /** A local edit may need to survive a switch to a collapsed pane. */
+  panelMounted: ComputedRef<boolean>;
   /** Flip the collapsed flag. */
   togglePanel: () => void;
   /** Bound to the vertical resizer's mousedown. */
@@ -36,7 +35,12 @@ export interface UsePluginPanel {
   fileExplorerTheme: ComputedRef<"dimmed" | "light">;
 }
 
-export function usePluginPanel(opts: { terminalThemeId: Ref<TerminalThemeID> }): UsePluginPanel {
+export function usePluginPanel(opts: {
+  terminalThemeId: Ref<TerminalThemeID>;
+  activeSessionId: Ref<string | null>;
+  activeIsRemote: Ref<boolean>;
+  openSessionIds: Ref<ReadonlySet<string>>;
+}): UsePluginPanel {
   const pluginStore = usePluginConfigStore();
   const fileRevealStore = useFileRevealStore();
 
@@ -44,15 +48,36 @@ export function usePluginPanel(opts: { terminalThemeId: Ref<TerminalThemeID> }):
   const dragPanelWidth = ref<number | null>(null);
   const panelWidth = computed(() => dragPanelWidth.value ?? persistedPanelWidth.value);
 
+  // A session can be visible in multiple panes. Forget it only when the
+  // last pane closes, independently of which one currently has focus.
+  watch(opts.openSessionIds, (ids) => {
+    for (const id of pluginStore.expandedPanelSessions) {
+      if (id !== null && !ids.has(id)) pluginStore.expandedPanelSessions.delete(id);
+    }
+  });
+
   const panelCollapsed = computed<boolean>({
-    get: () => pluginStore.cfg?.fileExplorer.panelCollapsed ?? true,
+    get: () => pluginStore.isPanelCollapsed(opts.activeSessionId.value),
     set: (v: boolean) => {
       if (!pluginStore.cfg) return;
+      if (pluginStore.cfg.fileExplorer.panelPerSession) {
+        const id = opts.activeSessionId.value;
+        if (v) pluginStore.expandedPanelSessions.delete(id);
+        else pluginStore.expandedPanelSessions.add(id);
+        return;
+      }
       const next = JSON.parse(JSON.stringify(pluginStore.cfg));
       next.fileExplorer.panelCollapsed = v;
       void pluginStore.save(next);
     },
   });
+
+  // Local panes share the same editor. Auto-hiding it on focus change must
+  // not destroy an unsaved buffer. Remote bridges still unmount on collapse.
+  const panelMounted = computed(() => !panelCollapsed.value || (
+    !!pluginStore.cfg?.fileExplorer.panelPerSession &&
+    !opts.activeIsRemote.value && pluginStore.dirtyLocalEditor
+  ));
 
   function togglePanel() {
     panelCollapsed.value = !panelCollapsed.value;
@@ -106,6 +131,7 @@ export function usePluginPanel(opts: { terminalThemeId: Ref<TerminalThemeID> }):
   return {
     panelWidth,
     panelCollapsed,
+    panelMounted,
     togglePanel,
     onPanelResizeDown,
     rightPanelHasPlugin,

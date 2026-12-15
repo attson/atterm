@@ -611,6 +611,7 @@ export namespace main {
 	    enabled: boolean;
 	    panelWidthPx: number;
 	    panelCollapsed: boolean;
+	    panelPerSession: boolean;
 	    innerTreeRatio: number;
 	    showHidden: boolean;
 	    showLineNumbers: boolean;
@@ -624,6 +625,7 @@ export namespace main {
 	        this.enabled = source["enabled"];
 	        this.panelWidthPx = source["panelWidthPx"];
 	        this.panelCollapsed = source["panelCollapsed"];
+	        this.panelPerSession = source["panelPerSession"];
 	        this.innerTreeRatio = source["innerTreeRatio"];
 	        this.showHidden = source["showHidden"];
 	        this.showLineNumbers = source["showLineNumbers"];

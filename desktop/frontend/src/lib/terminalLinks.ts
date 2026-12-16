@@ -10,6 +10,8 @@ export interface LinkMatch {
   /** Matched text (already trimmed of trailing punctuation). */
   text: string;
   kind: LinkKind;
+  /** The visible URL has a checked closing delimiter, not just a token boundary. */
+  closed?: boolean;
 }
 
 // URL scheme regex: http(s)://… and file://…
@@ -364,6 +366,8 @@ export interface MappedLogicalLine {
   cellEnd: number[];
   /** cellY[i] = 0-based physical row index (0 = firstY) for text[i]. */
   cellY: number[];
+  /** Logical starting column of each row, excluding wrap padding. */
+  rowOffsets: number[];
   /** Number of physical rows this logical line spans. */
   rowCount: number;
 }
@@ -377,337 +381,198 @@ export interface PhysicalLinkSegment {
   endCell: number;
 }
 
-interface AbsoluteLogicalLine {
-  text: string;
-  cellStart: number[];
-  cellEnd: number[];
-  cellRow: number[];
-  firstRow: number;
-  rowCount: number;
+type RowReader = (row: number) => MappedLine | undefined;
+
+function mapRow(buffer: BufferLike, row: number, line: WrappedLineLike, cols: number) {
+  // When the next glyph needs two cells, xterm wraps it early and leaves
+  // a null cell behind. A printed space in the same position is significant.
+  const last = line.getCell(cols - 1);
+  if (last?.getWidth() === 1 && last.getChars() === "") {
+    const next = buffer.getLine(row + 1);
+    if (next?.isWrapped && next.getCell(0)?.getWidth() === 2) cols--;
+  }
+  return mapBufferLineCells(line, cols);
 }
 
-function mapAbsoluteLogicalLine(
-  buffer: BufferLike,
-  firstRow: number,
-  cols: number,
-  maxRows: number,
-): AbsoluteLogicalLine {
-  let text = "";
-  const cellStart: number[] = [];
-  const cellEnd: number[] = [];
-  const cellRow: number[] = [];
-  let rowCount = 0;
-  for (let offset = 0; offset < maxRows; offset++) {
-    const row = firstRow + offset;
-    const line = buffer.getLine(row);
-    if (!line || (offset > 0 && !line.isWrapped)) break;
-    rowCount = offset + 1;
-    for (let x = 0; x < cols; x++) {
-      const cell = line.getCell(x);
-      if (!cell) continue;
-      const width = cell.getWidth();
-      if (width === 0) continue;
-      const chars = cell.getChars() || " ";
-      for (let index = 0; index < chars.length; index++) {
-        cellStart.push(x);
-        cellEnd.push(x + width);
-        cellRow.push(row);
+/** Keep UTF-16 offsets for detection, and use terminal cells for geometry. */
+function joinRows(firstRow: number, limit: number, read: RowReader): MappedLogicalLine {
+  const line: MappedLogicalLine = {
+    text: "", cellStart: [], cellEnd: [], cellY: [], rowOffsets: [], rowCount: 0,
+  };
+  let offset = 0;
+  for (let y = 0; y < limit; y++) {
+    const part = read(firstRow + y);
+    if (!part) break;
+    line.rowOffsets.push(offset);
+    offset += part.cellStart[part.text.length];
+    line.rowCount++;
+    line.text += part.text;
+    for (let i = 0; i < part.text.length;) {
+      const start = part.cellStart[i];
+      let end = i + 1;
+      while (part.cellStart[end] === start) end++;
+      // All code units of a combining sequence share one terminal cell.
+      for (; i < end; i++) {
+        line.cellStart.push(start);
+        line.cellEnd.push(part.cellStart[end]);
+        line.cellY.push(y);
       }
-      text += chars;
     }
   }
-  return { text, cellStart, cellEnd, cellRow, firstRow, rowCount };
+  return line;
 }
 
-function segmentsForLogicalRange(
-  logical: AbsoluteLogicalLine,
-  start: number,
-  end: number,
-  match: LinkMatch,
-  wantedRow: number,
-): PhysicalLinkSegment[] {
-  const out: PhysicalLinkSegment[] = [];
-  while (start < end) {
-    const row = logical.cellRow[start];
-    let partEnd = start + 1;
-    while (partEnd < end && logical.cellRow[partEnd] === row) partEnd++;
-    if (row === wantedRow) {
-      out.push({
-        match,
-        row,
-        startCell: logical.cellStart[start],
-        endCell: logical.cellEnd[partEnd - 1],
-      });
-    }
-    start = partEnd;
-  }
-  return out;
-}
-
-/**
- * Walk a soft-wrapped logical line starting at physical row firstY, joining each
- * continuation row (the row whose isWrapped is true) into one string while
- * recording, per character, its cell column and which physical row it lands on.
- * Stops at the first non-wrapped continuation or after maxRows rows.
- */
 export function mapWrappedLogicalLine(
   buffer: BufferLike,
   firstY: number,
   cols: number,
   maxRows: number,
 ): MappedLogicalLine {
-  let text = "";
-  const cellStart: number[] = [];
-  const cellEnd: number[] = [];
-  const cellY: number[] = [];
-  let rowCount = 0;
-  for (let row = 0; row < maxRows; row++) {
-    const line = buffer.getLine(firstY + row);
+  return joinRows(firstY, maxRows, (row) => {
+    const line = buffer.getLine(row);
+    if (!line || (row !== firstY && !line.isWrapped)) return undefined;
+    return mapRow(buffer, row, line, cols);
+  });
+}
+
+interface LineRange {
+  row: number;
+  line: MappedLogicalLine;
+  start: number;
+  end: number;
+}
+
+function segmentAtRow(
+  { row, line, start, end }: LineRange,
+  wanted: number,
+  match: LinkMatch,
+): PhysicalLinkSegment | undefined {
+  const y = wanted - row;
+  if (start >= end || y < line.cellY[start] || y > line.cellY[end - 1]) return;
+  while (line.cellY[start] < y) start++;
+  while (line.cellY[end - 1] > y) end--;
+  if (start >= end) return;
+  return { row: wanted, match, startCell: line.cellStart[start], endCell: line.cellEnd[end - 1] };
+}
+
+// A table column is a display offset from the start of its logical line.
+// After reflow it can be on the second (or later) physical row.
+function columnAt(line: MappedLogicalLine, index: number): number {
+  return line.rowOffsets[line.cellY[index]] + line.cellStart[index];
+}
+
+function tokenAtColumn(line: MappedLogicalLine, column: number): number {
+  const index = line.cellStart.findIndex((_, i) => columnAt(line, i) === column);
+  if (index < 0 || /\s/.test(line.text[index])) return -1;
+  if (index > 0 && !/\s/.test(line.text[index - 1])) return -1;
+  return index;
+}
+
+type LineReader = (row: number) => MappedLogicalLine | undefined;
+
+function markdownSegments(
+  firstRow: number, wanted: number, maxRows: number, read: LineReader,
+): PhysicalLinkSegment[] {
+  const out: PhysicalLinkSegment[] = [];
+  for (let row = firstRow; row <= wanted;) {
+    const line = read(row);
     if (!line) break;
-    if (row > 0 && !line.isWrapped) break; // next row is a hard line, stop
-    rowCount = row + 1;
-    for (let x = 0; x < cols; x++) {
-      const cell = line.getCell(x);
-      if (!cell) continue;
-      const width = cell.getWidth();
-      if (width === 0) continue;
-      const chars = cell.getChars() || " ";
-      for (let k = 0; k < chars.length; k++) {
-        cellStart.push(x);
-        cellEnd.push(x + width);
-        cellY.push(row);
+    for (const open of line.text.matchAll(/\((?:https?|file):\/\//g)) {
+      const start = open.index! + 1;
+      const end = tokenEnd(line.text, start);
+      const prefix = line.text.slice(start, end);
+      if (closedMarkdownMatch(prefix)) continue;
+
+      for (const lane of possibleLaneStarts(line.text, start - 1)) {
+        const column = columnAt(line, lane);
+        const parts: LineRange[] = [{ row, line, start, end }];
+        let joined = prefix;
+        let match: LinkMatch | undefined;
+        for (let next = row + line.rowCount; next < row + maxRows;) {
+          const continuation = read(next);
+          if (!continuation) break;
+          const from = tokenAtColumn(continuation, column);
+          if (from < 0) break;
+          const to = tokenEnd(continuation.text, from);
+          const token = continuation.text.slice(from, to);
+          // Stop before a fresh URL or a new "label (URL" in this column.
+          // Two spaces start another column. Query values may contain URLs.
+          if (/^\(?[a-z][a-z\d+.-]*:\/\//i.test(token) ||
+              /^ \((?:https?|file):\/\//.test(continuation.text.slice(to))) break;
+          parts.push({ row: next, line: continuation, start: from, end: to });
+          joined += token;
+          match = closedMarkdownMatch(joined);
+          if (match) break;
+          next += continuation.rowCount;
+        }
+        if (!match) continue;
+        parts[parts.length - 1].end -= joined.length - match.end;
+        for (const part of parts) {
+          const segment = segmentAtRow(part, wanted, match);
+          if (segment) out.push(segment);
+        }
+        break;
       }
-      text += chars;
     }
+    row += line.rowCount;
   }
-  return { text, cellStart, cellEnd, cellY, rowCount };
+  return out;
 }
 
 /**
- * Return every detected link segment that intersects one physical buffer row.
- * Besides xterm soft wraps, this recognizes the hard wraps produced by terminal
- * Markdown renderers for `label (https://...)`: those renderers align every URL
- * continuation with the start of the table cell and close it with `)`.
- * Requiring both delimiters and a stable continuation column avoids joining an
- * ordinary URL with unrelated output from the following command line.
+ * Read a bounded window once per lookup. Prefer the logical view after reflow.
+ * A TUI can also mark aligned table rows as wrapped, so try the same parser
+ * on physical rows when the window actually contains soft wraps.
  */
 export function linkSegmentsAtBufferRow(
-  buffer: BufferLike,
-  row: number,
-  cols: number,
-  maxRows: number,
+  buffer: BufferLike, row: number, cols: number, maxRows: number,
 ): PhysicalLinkSegment[] {
-  const markdownSegments = dedupeSegments([
-    ...hardWrappedMarkdownSegmentsAtRow(buffer, row, cols, maxRows),
-    ...logicalMarkdownSegmentsAtRow(buffer, row, cols, maxRows),
-  ]);
-  const occupied = markdownSegments.map((s) => [s.startCell, s.endCell] as const);
-
-  let firstRow = row;
-  for (let steps = 0; steps < maxRows; steps++) {
-    const line = buffer.getLine(firstRow);
-    if (!line || !line.isWrapped) break;
-    firstRow--;
+  if (row < 0 || cols <= 0 || maxRows <= 0 || !buffer.getLine(row)) return [];
+  const first = Math.max(0, row - maxRows + 1);
+  const physical = new Map<number, MappedLine>();
+  const logical = new Map<number, MappedLogicalLine>();
+  let hasWrap = false;
+  function readRow(y: number) {
+    const cached = physical.get(y);
+    if (cached) return cached;
+    const source = buffer.getLine(y);
+    if (!source) return;
+    hasWrap ||= source.isWrapped;
+    const mapped = mapRow(buffer, y, source, cols);
+    physical.set(y, mapped);
+    return mapped;
   }
-  const mapped = mapWrappedLogicalLine(buffer, firstRow, cols, maxRows);
-  const wantedRelativeRow = row - firstRow;
-  const ordinary: PhysicalLinkSegment[] = [];
-  for (const match of detectLinks(mapped.text)) {
-    let start = match.start;
-    while (start < match.end) {
-      const relativeRow = mapped.cellY[start];
-      let end = start + 1;
-      while (end < match.end && mapped.cellY[end] === relativeRow) end++;
-      if (relativeRow === wantedRelativeRow) {
-        const startCell = mapped.cellStart[start];
-        const endCell = mapped.cellEnd[end - 1];
-        if (!occupied.some(([a, b]) => startCell < b && endCell > a)) {
-          ordinary.push({ match, row, startCell, endCell });
-        }
-      }
-      start = end;
+  function readLogical(y: number) {
+    const cached = logical.get(y);
+    if (cached) return cached;
+    const line = joinRows(y, maxRows, (at) =>
+      at === y || buffer.getLine(at)?.isWrapped ? readRow(at) : undefined);
+    if (!line.rowCount) return;
+    logical.set(y, line);
+    return line;
+  }
+  const results: PhysicalLinkSegment[] = [];
+  function add(segment: PhysicalLinkSegment | undefined) {
+    if (segment && !results.some(s => s.startCell < segment.endCell && segment.startCell < s.endCell)) {
+      results.push(segment);
     }
   }
-  return dedupeSegments([...markdownSegments, ...ordinary]);
-}
-
-function dedupeSegments(segments: PhysicalLinkSegment[]): PhysicalLinkSegment[] {
-  const seen = new Set<string>();
-  return segments
-    .filter((segment) => {
-      const key = [
-        segment.row,
-        segment.startCell,
-        segment.endCell,
-        segment.match.kind,
-        segment.match.text,
-      ].join("\0");
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .sort((a, b) => a.startCell - b.startCell || b.endCell - a.endCell);
-}
-
-interface PendingLogicalSegment {
-  logical: AbsoluteLogicalLine;
-  start: number;
-  end: number;
-}
-
-function logicalMarkdownSegmentsAtRow(
-  buffer: BufferLike,
-  wantedRow: number,
-  cols: number,
-  maxRows: number,
-): PhysicalLinkSegment[] {
-  const out: PhysicalLinkSegment[] = [];
-  let firstCandidateRow = Math.max(0, wantedRow - maxRows + 1);
-  for (let steps = 0; steps < maxRows; steps++) {
-    const line = buffer.getLine(firstCandidateRow);
-    if (!line?.isWrapped || firstCandidateRow === 0) break;
-    firstCandidateRow--;
+  markdownSegments(first, row, maxRows, readLogical).forEach(add);
+  if (hasWrap) {
+    markdownSegments(first, row, maxRows, (y) =>
+      readRow(y) ? joinRows(y, 1, readRow) : undefined).forEach(add);
   }
-
-  for (let startRow = firstCandidateRow; startRow <= wantedRow;) {
-    const firstLine = buffer.getLine(startRow);
-    if (!firstLine) break;
-    if (firstLine.isWrapped) {
-      startRow++;
-      continue;
-    }
-    const first = mapAbsoluteLogicalLine(buffer, startRow, cols, maxRows);
-    if (first.rowCount === 0) break;
-    const opener = /\((https?|file):\/\//g;
-    let open: RegExpExecArray | null;
-    while ((open = opener.exec(first.text)) !== null) {
-      const urlStart = open.index + 1;
-      const firstEnd = tokenEnd(first.text, urlStart);
-      const firstPart = first.text.slice(urlStart, firstEnd);
-      if (hasMarkdownClosingDelimiter(firstPart)) continue;
-
-      for (const laneStart of possibleLaneStarts(first.text, open.index)) {
-        const pending: PendingLogicalSegment[] = [
-          { logical: first, start: urlStart, end: firstEnd },
-        ];
-        let joined = firstPart;
-        let complete = false;
-        let continuationRow = first.firstRow + first.rowCount;
-        while (continuationRow < first.firstRow + maxRows) {
-          const logical = mapAbsoluteLogicalLine(
-            buffer,
-            continuationRow,
-            cols,
-            first.firstRow + maxRows - continuationRow,
-          );
-          if (logical.rowCount === 0) break;
-          if (logical.text[laneStart] === undefined || /\s/.test(logical.text[laneStart])) break;
-          if (laneStart > 0 && !/\s/.test(logical.text[laneStart - 1])) break;
-          const end = tokenEnd(logical.text, laneStart);
-          const part = logical.text.slice(laneStart, end);
-          pending.push({ logical, start: laneStart, end });
-          joined += part;
-          if (hasMarkdownClosingDelimiter(joined)) {
-            complete = true;
-            break;
-          }
-          continuationRow += logical.rowCount;
-        }
-        if (!complete) continue;
-        const match = detectLinks(joined).find((candidate) => candidate.start === 0);
-        if (!match || match.kind === "path" || match.end >= joined.length) continue;
-        const last = pending[pending.length - 1];
-        last.end -= joined.length - match.end;
-        const normalized = { ...match, start: 0, end: match.text.length };
-        for (const segment of pending) {
-          out.push(...segmentsForLogicalRange(
-            segment.logical,
-            segment.start,
-            segment.end,
-            normalized,
-            wantedRow,
-          ));
-        }
-        break;
-      }
-    }
-    startRow += first.rowCount;
-  }
-  return out;
-}
-
-interface PendingHardSegment {
-  row: number;
-  mapped: MappedLine;
-  start: number;
-  end: number;
-}
-
-function hardWrappedMarkdownSegmentsAtRow(
-  buffer: BufferLike,
-  wantedRow: number,
-  cols: number,
-  maxRows: number,
-): PhysicalLinkSegment[] {
-  const out: PhysicalLinkSegment[] = [];
-  const firstCandidateRow = Math.max(0, wantedRow - maxRows + 1);
-  for (let startRow = firstCandidateRow; startRow <= wantedRow; startRow++) {
-    const firstLine = buffer.getLine(startRow);
-    if (!firstLine || firstLine.isWrapped) continue;
-    const firstMapped = mapBufferLineCells(firstLine, cols);
-    const opener = /\((https?|file):\/\//g;
-    let open: RegExpExecArray | null;
-    while ((open = opener.exec(firstMapped.text)) !== null) {
-      const urlStart = open.index + 1;
-      const firstEnd = tokenEnd(firstMapped.text, urlStart);
-      const firstPart = firstMapped.text.slice(urlStart, firstEnd);
-      // A closing Markdown delimiter on the same row needs no reconstruction;
-      // the ordinary detector below already handles it exactly.
-      if (hasMarkdownClosingDelimiter(firstPart)) continue;
-
-      for (const laneStart of possibleLaneStarts(firstMapped.text, open.index)) {
-        const pending: PendingHardSegment[] = [
-          { row: startRow, mapped: firstMapped, start: urlStart, end: firstEnd },
-        ];
-        let joined = firstPart;
-        let complete = false;
-        for (let continuationRow = startRow + 1;
-          continuationRow < startRow + maxRows;
-          continuationRow++) {
-          const line = buffer.getLine(continuationRow);
-          if (!line) break;
-          const mapped = mapBufferLineCells(line, cols);
-          if (mapped.text[laneStart] === undefined || /\s/.test(mapped.text[laneStart])) break;
-          if (laneStart > 0 && !/\s/.test(mapped.text[laneStart - 1])) break;
-          const end = tokenEnd(mapped.text, laneStart);
-          const part = mapped.text.slice(laneStart, end);
-          pending.push({ row: continuationRow, mapped, start: laneStart, end });
-          joined += part;
-          if (hasMarkdownClosingDelimiter(joined)) {
-            complete = true;
-            break;
-          }
-        }
-        if (!complete) continue;
-        const match = detectLinks(joined).find((candidate) => candidate.start === 0);
-        if (!match || match.kind === "path" || match.end >= joined.length) continue;
-        const trim = joined.length - match.end;
-        const last = pending[pending.length - 1];
-        last.end -= trim;
-        for (const segment of pending) {
-          if (segment.row !== wantedRow || segment.end <= segment.start) continue;
-          out.push({
-            match: { ...match, start: 0, end: match.text.length },
-            row: segment.row,
-            startCell: segment.mapped.cellStart[segment.start],
-            endCell: segment.mapped.cellStart[segment.end],
-          });
-        }
-        break;
-      }
+  let top = row;
+  while (top > first && buffer.getLine(top)?.isWrapped) top--;
+  const line = readLogical(top);
+  if (line) {
+    for (const match of detectLinks(line.text)) {
+      const closed = line.text[match.start - 1] === "(" && line.text[match.end] === ")";
+      add(segmentAtRow({ row: top, line, start: match.start, end: match.end },
+        row, closed ? { ...match, closed: true } : match));
     }
   }
-  return out;
+  return results.sort((a, b) => a.startCell - b.startCell);
 }
 
 function tokenEnd(text: string, start: number): number {
@@ -716,9 +581,10 @@ function tokenEnd(text: string, start: number): number {
   return end;
 }
 
-function hasMarkdownClosingDelimiter(text: string): boolean {
+function closedMarkdownMatch(text: string): LinkMatch | undefined {
+  if (!text.includes(")")) return;
   const match = detectLinks(text).find((candidate) => candidate.start === 0);
-  return !!match && match.end < text.length && text[match.end] === ")";
+  if (match && text[match.end] === ")") return { ...match, closed: true };
 }
 
 function possibleLaneStarts(text: string, openIndex: number): number[] {

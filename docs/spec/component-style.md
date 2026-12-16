@@ -712,19 +712,24 @@ desktop、Web/PWA 和 Capacitor 统一复用共享 `TerminalView.vue` 的链接�
 平台入口另建 recognizer。目标范围保持为 HTTP(S)、`file://` 和现有保守规则认可的
 POSIX 路径；新增 scheme 或 Windows 路径需要单独设计安全与打开策略。
 
-- xterm 软换行先还原为逻辑行，再把目标拆回当前 buffer 的物理 row/cell 片段；坐标必须
-  依据实时 cell width 计算，宽字符结尾使用 end-exclusive 范围。resize/reflow 后重新解析，
-  不缓存旧坐标。
+- xterm 软换行先还原为逻辑行，再把目标拆回当前 buffer 的物理 row/cell 片段。字符串下标
+  只用于切分本行文本，跨行对齐使用实时 cell width 累加的显示列。组合字符共享 cell，
+  宽字符结尾使用 end-exclusive 范围。宽字符提前换行时跳过上一行末尾的空占位格，保留
+  实际打印的空格。resize/reflow 后重新解析，不缓存旧坐标。
 - `isWrapped` 只表示物理行属于同一逻辑行，不能单独用来排除 Markdown 结构续行。
   跨硬逻辑行只允许重建显式 `(...://` 链接，并同时要求稳定列 lane 和最终闭合 `)`；裸 URL
   不跨硬换行猜测，避免把下一条命令或相邻表格列拼进目标。
-- 同一 cell 上，完成结构校验的可见完整链接优先于普通单行前缀；OSC 8 与可见链接重叠时
-  同样使用可见完整目标，只有纯 OSC 8 标签才回退到共享 recognizer 再次解析出的
-  HTTP(S) URI。不能只用 `new URL()` 校验整段 OSC 文本；它会把误带的 `), 通过` 等
+- 同一 cell 上，闭合的可见 Markdown 链接优先于单行前缀和 OSC 8。只有标签或疑似路径
+  的续行使用经校验的 HTTP(S) OSC 8 目标。可见 URL 尚未闭合时，仅允许同源、不带
+  用户信息且以该 URL 为前缀的 OSC 8 补全它，其他冲突保留可见目标。
+  右键和 Ctrl+点击按当前 buffer cell 读取 OSC 8，支持未经 hover 的操作。xterm 5.3
+  的内部查询接口不可用时才使用公开 hover 回调提供的范围。不能只用 `new URL()`
+  校验整段 OSC 文本，它会把误带的 `), 通过` 等
   尾随内容容错编码进点击目标。若 OSC 8 URI 在进入终端前已把空格或括号百分号编码，
   仍须按未配对 Markdown 右括号与其后的标点/空格识别边界；URL 自身合法的 `%20` 和
   配对 `%28...%29` 必须保留。
-- hover 命中、Ctrl+点击、右键打开和“复制链接”必须共享同一目标解析。普通点击、Shift/Alt
+- hover 命中、Ctrl+点击、右键打开和“复制链接”必须共享同一目标解析。悬停时在窗格底部
+  预览实际 HTTP(S) 地址，右键菜单内展示可换行的地址。普通点击、Shift/Alt
   点击和拖动选择不能打开链接；一次 Ctrl+点击最多触发一次打开，并在打开前清除 xterm 选择。
 - 当前 session cwd 内的路径交给内建 File Explorer 展开并打开；请求必须保留到当前 filesystem
   bridge、cwd/root 和 FileTree 都就绪。每次点击都分配新的请求版本（包括重复点击同一路径），

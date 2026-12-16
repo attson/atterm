@@ -156,6 +156,29 @@ describe("useTerminalLinkProvider", () => {
     expect(received![0].range.end.x).toBe(17); // 14 cells: columns 4..17 inclusive
   });
 
+  it("uses the live cell target for both hover and activation", async () => {
+    const f = makeFakeTerm("https://x.test/");
+    const openLink = vi.fn();
+    const onHover = vi.fn();
+    const target = { kind: "http" as const, text: "https://x.test/full", start: 0, end: 19 };
+    const resolveLink = vi.fn().mockReturnValue(target);
+    useTerminalLinkProvider({
+      term: f.term, isMac: false, getHomeDir: () => "", openLink,
+      resolveLink, onHover, onError: vi.fn(),
+    });
+    let links: any[] = [];
+    f.getProvider().provideLinks(1, result => { links = result ?? []; });
+    links[0].hover(new MouseEvent("mousemove"));
+    expect(onHover).toHaveBeenCalledWith(target);
+    await links[0].activate(new MouseEvent("mouseup", { ctrlKey: true }));
+    expect(openLink).toHaveBeenCalledWith(target);
+    links[0].leave();
+    expect(onHover).toHaveBeenLastCalledWith(null);
+    resolveLink.mockReturnValue(null);
+    await links[0].activate(new MouseEvent("mouseup", { ctrlKey: true }));
+    expect(openLink).toHaveBeenCalledTimes(1);
+  });
+
   it("activate ignores a plain click (no modifier, no drag)", async () => {
     const f = makeFakeTerm("https://x.test");
     const openLink = vi.fn().mockResolvedValue(undefined);

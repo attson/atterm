@@ -245,4 +245,38 @@ describe("createTerminalOscLinkController", () => {
 
     expect(openLink).not.toHaveBeenCalled();
   });
+  it.each([
+    ["https://git.example.test/back_end/", "http"],
+    ["ad-toolkit/team-hub/team-", "path"],
+    ["hub-root/merge_requests/510", "path"],
+  ] as const)("uses the full OSC 8 target for hover, copy and Ctrl+click on %s", (text, kind) => {
+    const full = "https://git.example.test/back_end/ad-toolkit/team-hub/team-hub-root/merge_requests/510";
+    const visible = { text, kind, start: 0, end: text.length };
+    const openLink = vi.fn();
+    const onHover = vi.fn();
+    const controller = createTerminalOscLinkController({
+      isMac: false, getDownPos: () => null, resolveVisibleLink: () => visible,
+      openLink, onHover, clearSelection: vi.fn(), onError: vi.fn(),
+    });
+    controller.handler.hover!(new MouseEvent("mousemove"), full, range);
+    expect(controller.linkAtBufferCell(0, 1, visible)?.text).toBe(full);
+    expect(onHover).toHaveBeenCalledWith(expect.objectContaining({ text: full }));
+    controller.handler.activate(new MouseEvent("click", { ctrlKey: true }), full, range);
+    expect(openLink).toHaveBeenCalledWith(expect.objectContaining({ text: full }));
+  });
+
+  it.each([
+    ["https://git.example.test", "https://git.example.test.evil.test/user", false],
+    ["https://git.example.test", "https://git.example.test@evil.test/user", false],
+    ["https://git.example.test/foo", "https://git.example.test/foobar", true],
+    ["https://git.example.test/foo", "https://git.example.test/other", false],
+  ] as const)("does not let a conflicting OSC 8 target override %s", (text, target, closed) => {
+    const visible = { text, kind: "http" as const, start: 0, end: text.length, closed };
+    const controller = createTerminalOscLinkController({
+      isMac: false, getDownPos: () => null, resolveVisibleLink: () => visible,
+      openLink: vi.fn(), clearSelection: vi.fn(), onError: vi.fn(),
+    });
+    controller.handler.hover!(new MouseEvent("mousemove"), target, range);
+    expect(controller.linkAtBufferCell(0, 1, visible)).toEqual(visible);
+  });
 });

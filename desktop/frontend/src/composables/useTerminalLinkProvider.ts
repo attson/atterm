@@ -16,6 +16,8 @@ export interface UseTerminalLinkProviderDeps {
   term: Terminal;
   isMac: boolean;
   getHomeDir: () => string;
+  resolveLink?: (event: MouseEvent) => LinkMatch | null;
+  onHover?: (match: LinkMatch | null) => void;
   // Called when a link is activated; the caller decides how to open the match
   // (external URL vs. reveal a local path in the file explorer).
   openLink: (match: LinkMatch) => Promise<void>;
@@ -30,7 +32,7 @@ const MAX_LOGICAL_ROWS = 50;
 export function useTerminalLinkProvider(
   deps: UseTerminalLinkProviderDeps,
 ): IDisposable {
-  const { term, isMac, openLink, onError } = deps;
+  const { term } = deps;
 
   // Track the most recent mousedown so activate() can tell a plain click from
   // the tail of a drag-select (which must not open the link).
@@ -54,11 +56,8 @@ export function useTerminalLinkProvider(
         segment.row + 1,
         segment.startCell + 1,
         segment.endCell,
-        term,
-        isMac,
+        deps,
         () => lastDownPos,
-        openLink,
-        onError,
       )));
     },
   };
@@ -84,12 +83,11 @@ function makeLink(
   y: number,
   startX: number,
   endX: number,
-  term: Terminal,
-  isMac: boolean,
+  deps: UseTerminalLinkProviderDeps,
   getDownPos: () => PointerPos | null,
-  openLink: (match: LinkMatch) => Promise<void>,
-  onError: (key: LinkErrorKey) => void,
 ) {
+  const { term, isMac, openLink, onError, onHover, resolveLink } = deps;
+  const resolve = (event: MouseEvent) => resolveLink ? resolveLink(event) : m;
   return {
     range: {
       start: { x: startX, y },
@@ -97,8 +95,12 @@ function makeLink(
     },
     text: m.text,
     decorations: { underline: true, pointerCursor: true },
+    hover: (event: MouseEvent) => onHover?.(resolve(event)),
+    leave: () => onHover?.(null),
     activate: async (event: MouseEvent) => {
       if (!shouldActivateLink(event, getDownPos(), isMac)) return;
+      const target = resolve(event);
+      if (!target) return;
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
@@ -110,7 +112,7 @@ function makeLink(
       // The caller decides http (external URL) vs. local path (reveal). Passing
       // the raw match keeps normalizeForOpen / home-dir resolution on that side.
       try {
-        await openLink(m);
+        await openLink(target);
       } catch (err) {
         logWarn("term-link", "openLink failed", { error: errText(err) });
         onError("terminal.link.openFailed");

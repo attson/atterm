@@ -679,6 +679,10 @@ const pluginContext = inject<PluginContext>("atterm:pluginContext", null as unkn
 // Menu items contributed by context-menu plugins. Populated on each right-click.
 const pluginMenuItems = ref<MenuItem[]>([]);
 const menuLinkHit = ref<LinkMatch | null>(null);
+const hoveredURL = ref("");
+function showLinkTarget(match: LinkMatch | null) {
+  hoveredURL.value = match?.kind === "http" ? normalizeLinkMatch(match)?.text ?? "" : "";
+}
 
 let resizeObserver: ResizeObserver | null = null;
 let linkProviderDisposer: { dispose(): void } | null = null;
@@ -2139,11 +2143,13 @@ function getTerminalGridElement(): HTMLElement | null {
   );
 }
 
-// computeLinkHit converts a right-click MouseEvent into the LinkMatch that
-// covers the clicked cell, or null when the click isn't on any detected link.
-// Reuses the provider's segment mapper so soft wraps and Markdown table hard
-// wraps behave identically for hover, Ctrl+click, and the context menu.
+// The OSC handler already has the explicit URI. Other event paths fetch it
+// from the same live cell, even when there was no preceding mousemove.
 function computeVisibleLinkHit(e: MouseEvent): LinkMatch | null {
+  return computeLinkHit(e, false);
+}
+
+function computeLinkHit(e: MouseEvent, includeOsc = true): LinkMatch | null {
   if (!term) return null;
   const viewport = getTerminalGridElement();
   if (!viewport) return null;
@@ -2156,20 +2162,13 @@ function computeVisibleLinkHit(e: MouseEvent): LinkMatch | null {
     term.cols,
     50,
   );
-  return segments.find((segment) => hit.col >= segment.startCell && hit.col < segment.endCell)?.match ?? null;
-}
-
-function computeLinkHit(e: MouseEvent): LinkMatch | null {
-  const visible = computeVisibleLinkHit(e);
-  if (visible || !term || !oscLinkController) return visible;
-  const viewport = getTerminalGridElement();
-  if (!viewport) return null;
-  const hit = cellCoordsAt(e.clientX, e.clientY, term, viewport);
-  if (!hit) return null;
-  return oscLinkController.linkAtBufferCell(
-    term.buffer.active.viewportY + hit.row,
-    hit.col,
-  );
+  const visible = segments.find(segment =>
+    hit.col >= segment.startCell && hit.col < segment.endCell)?.match ?? null;
+  if (!includeOsc) return visible;
+  const target = oscLinkController
+    ? oscLinkController.linkAtBufferCell(bufferRow, hit.col, visible)
+    : visible;
+  return target ? normalizeLinkMatch(target) : null;
 }
 
 async function onMenuOpenLink() {
@@ -2489,7 +2488,9 @@ async function ensureTerm() {
   oscLinkController = createTerminalOscLinkController({
     isMac: isMac(),
     getDownPos: () => linkClickDownPos,
+    getTerminal: () => term,
     resolveVisibleLink: computeVisibleLinkHit,
+    onHover: showLinkTarget,
     openLink: openLinkMatch,
     clearSelection: () => term?.clearSelection(),
     onError: () => emit("toast", t("terminal.link.openFailed")),
@@ -2729,7 +2730,9 @@ async function ensureTerm() {
     }
     if (cleaned) focusCoalescer?.handle(cleaned);
   });
+  term.onScroll(() => showLinkTarget(null));
   term.onResize(({ cols, rows }) => {
+    showLinkTarget(null);
     if (!isDriver.value) return; // viewer's local resize is FitAddon-suppressed anyway
     if (props.resizeSuspended) return; // mid pane-splitter drag: defer the PTY RESIZE until mouseup
     conn?.sendResize(cols, rows);
@@ -2792,6 +2795,8 @@ async function ensureTerm() {
     term,
     isMac: isMac(),
     getHomeDir: () => cachedHomeDir,
+    resolveLink: computeLinkHit,
+    onHover: showLinkTarget,
     openLink: (m) => openLinkMatch(m),
     onError: (key) => emit("toast", t(key)),
   });
@@ -3554,12 +3559,19 @@ watch(
       ref="termContainer"
       class="term"
       :style="{ bottom: terminalBottom }"
+      @mouseleave="showLinkTarget(null)"
       @contextmenu.prevent="openContextMenu"
       @mouseup.capture="onTerminalMouseUp"
       @touchstart.capture="onTermTouchStart"
       @pointerdown.capture="onTermPointerDown"
       @mousedown.capture="onTermMouseDown"
     ></div>
+    <div
+      v-if="hoveredURL && !menuOpen && !previewViewActive"
+      class="term-link-target"
+      :style="{ bottom: terminalBottom }"
+      dir="ltr"
+    >{{ hoveredURL }}</div>
     <iframe
       v-for="p in previews"
       v-show="activePreviewId === p.id"
@@ -3779,6 +3791,7 @@ watch(
         @mousedown.stop
         @click.stop
       >
+        <div v-if="menuLinkHit?.kind === 'http'" class="term-link-address" dir="ltr">{{ menuLinkHit.text }}</div>
         <button v-if="menuLinkHit" class="term-context-item" @click="onMenuOpenLink"><ExternalLink class="ctx-icon" /><span>{{ t("terminal.contextMenu.openLink") }}</span></button>
         <button v-if="menuLinkHit" class="term-context-item" @click="onMenuCopyLink"><Link2 class="ctx-icon" /><span>{{ t("terminal.contextMenu.copyLink") }}</span></button>
         <button v-if="menuRevealPath" class="term-context-item" data-test="term-reveal-in-os" @click="onMenuRevealInOS"><FolderSearch class="ctx-icon" /><span>{{ t("terminal.contextMenu.revealInOS") }}</span></button>
@@ -4813,6 +4826,32 @@ watch(
   border-radius: inherit;
   background: linear-gradient(90deg, var(--accent), #4ade80);
   transition: width 120ms ease;
+}
+.term-link-target, .term-link-address {
+  font-size: 12px;
+  color: var(--fg);
+  padding: 4px 8px;
+  unicode-bidi: isolate;
+}
+.term-link-target {
+  position: absolute;
+  left: 0;
+  z-index: 4;
+  pointer-events: none;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--terminal-bg);
+  border: 1px solid var(--border);
+  border-radius: 0 5px 0 0;
+}
+.term-link-address {
+  overflow-wrap: anywhere;
+  max-height: 6em;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
 }
 .term-context-menu {
   position: fixed;

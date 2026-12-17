@@ -61,14 +61,17 @@ type nativeDirectClient struct {
 	accountKey       []byte
 	webrtcConfig     webrtc.Configuration
 
-	mu            sync.Mutex
-	writeMu       sync.Mutex
-	conn          *websocket.Conn
-	attempt       *peertransport.PionClientAttempt
-	channel       *peertransport.PionClientChannel
-	authenticated bool
-	stopped       bool
-	closeOnce     sync.Once
+	mu              sync.Mutex
+	writeMu         sync.Mutex
+	conn            *websocket.Conn
+	attempt         *peertransport.PionClientAttempt
+	channel         *peertransport.PionClientChannel
+	attemptTimer    *time.Timer
+	attemptTimeout  time.Duration
+	attemptTimerGen uint64
+	authenticated   bool
+	stopped         bool
+	closeOnce       sync.Once
 }
 
 func (a *App) StartNativeDirect(req NativeDirectStartRequest) error {
@@ -117,6 +120,7 @@ func (a *App) StartNativeDirect(req NativeDirectStartRequest) error {
 		sinceSeq:         req.SinceSeq,
 		clientInstanceID: req.ClientInstanceID,
 		accountKey:       accountKey,
+		attemptTimeout:   nativeDirectTimeout,
 		webrtcConfig: webrtc.Configuration{ICEServers: []webrtc.ICEServer{{
 			URLs: []string{"stun:stun.cloudflare.com:3478"},
 		}}},
@@ -227,10 +231,8 @@ func (c *nativeDirectClient) run() error {
 	}); err != nil {
 		return err
 	}
-	timer := time.AfterFunc(nativeDirectTimeout, func() {
-		c.fail(errors.New("native direct attempt timed out"))
-	})
-	defer timer.Stop()
+	c.armAttemptTimeout()
+	defer c.stopAttemptTimeout()
 	for c.ctx.Err() == nil {
 		message, err := readDirectSignalHost(c.ctx, conn)
 		if err != nil {
@@ -315,15 +317,10 @@ func (c *nativeDirectClient) startAttempt(message directsignal.Message) error {
 			})
 		},
 		OnAuthenticated: func(channel *peertransport.PionClientChannel) {
-			c.mu.Lock()
-			if c.stopped {
-				c.mu.Unlock()
+			if !c.acceptAuthenticatedChannel(channel) {
 				_ = channel.Close()
 				return
 			}
-			c.channel = channel
-			c.authenticated = true
-			c.mu.Unlock()
 			clearBytes(c.accountKey)
 			c.emit(NativeDirectEvent{Kind: "authenticated"})
 		},
@@ -432,6 +429,70 @@ func (c *nativeDirectClient) emit(event NativeDirectEvent) {
 	}
 }
 
+func (c *nativeDirectClient) armAttemptTimeout() {
+	timeout := c.attemptTimeout
+	if timeout <= 0 {
+		timeout = nativeDirectTimeout
+	}
+	c.mu.Lock()
+	if c.stopped || c.authenticated {
+		c.mu.Unlock()
+		return
+	}
+	if c.attemptTimer != nil {
+		c.attemptTimer.Stop()
+	}
+	c.attemptTimerGen++
+	generation := c.attemptTimerGen
+	c.attemptTimer = time.AfterFunc(timeout, func() { c.expireAttempt(generation) })
+	c.mu.Unlock()
+}
+
+func (c *nativeDirectClient) expireAttempt(generation uint64) {
+	c.mu.Lock()
+	if c.attemptTimerGen != generation || c.stopped || c.authenticated {
+		c.mu.Unlock()
+		return
+	}
+	c.attemptTimer = nil
+	c.attemptTimerGen++
+	// Claim the terminal state while holding the same lock used by
+	// acceptAuthenticatedChannel. Whichever path wins cannot be undone by the
+	// other after it drops the lock at the setup-deadline boundary.
+	c.stopped = true
+	c.mu.Unlock()
+	c.fail(errors.New("native direct attempt timed out"))
+}
+
+func (c *nativeDirectClient) acceptAuthenticatedChannel(channel *peertransport.PionClientChannel) bool {
+	c.mu.Lock()
+	if c.stopped {
+		c.mu.Unlock()
+		return false
+	}
+	c.channel = channel
+	c.authenticated = true
+	timer := c.attemptTimer
+	c.attemptTimer = nil
+	c.attemptTimerGen++
+	c.mu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	return true
+}
+
+func (c *nativeDirectClient) stopAttemptTimeout() {
+	c.mu.Lock()
+	timer := c.attemptTimer
+	c.attemptTimer = nil
+	c.attemptTimerGen++
+	c.mu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+}
+
 func (c *nativeDirectClient) fail(err error) {
 	c.finish(err, true)
 }
@@ -446,9 +507,15 @@ func (c *nativeDirectClient) finish(err error, emitFailure bool) {
 		c.stopped = true
 		conn := c.conn
 		attempt := c.attempt
+		timer := c.attemptTimer
+		c.attemptTimer = nil
+		c.attemptTimerGen++
 		authenticated := c.authenticated
 		c.channel = nil
 		c.mu.Unlock()
+		if timer != nil {
+			timer.Stop()
+		}
 		if emitFailure && authenticated && conn != nil {
 			_ = c.sendSignal(directsignal.Message{Kind: "direct_result", Code: "route_lost"})
 		}

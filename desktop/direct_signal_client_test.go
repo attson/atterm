@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -156,7 +157,7 @@ func (b *directTestBroker) report(err error) {
 	}
 }
 
-func TestNativeDirectClientConnectsToDesktopPionHost(t *testing.T) {
+func TestNativeDirectClientConnectsToDesktopPionHostAndSurvivesSetupDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	host := newTestRelayHost(t)
@@ -189,7 +190,7 @@ func TestNativeDirectClientConnectsToDesktopPionHost(t *testing.T) {
 		id: uuid.NewString(), app: app, ctx: clientCtx, cancel: clientCancel,
 		relayURL: relayURL, token: "native-token", sessionID: sessionID,
 		clientInstanceID: "native-client", accountKey: append([]byte(nil), accountKey...),
-		webrtcConfig: webrtc.Configuration{},
+		webrtcConfig: webrtc.Configuration{}, attemptTimeout: 500 * time.Millisecond,
 	}
 	app.nativeDirect[client.id] = client
 	clientErr := make(chan error, 1)
@@ -242,5 +243,98 @@ func TestNativeDirectClientConnectsToDesktopPionHost(t *testing.T) {
 				sentInput = true
 			}
 		}
+	}
+
+	deadline := time.NewTimer(client.attemptTimeout + 250*time.Millisecond)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case event := <-events:
+			if event.Kind == "failure" {
+				t.Fatalf("authenticated native route failed after setup deadline: %s", event.Error)
+			}
+		case <-deadline.C:
+			if err := client.sendFrame(proto.Marshal(proto.Frame{Type: proto.TypeIn, SessionID: sessionID, Payload: []byte("still connected")})); err != nil {
+				t.Fatalf("send after setup deadline: %v", err)
+			}
+			select {
+			case frame := <-sess.Inbound():
+				if frame.Type != proto.TypeIn || !bytes.Equal(frame.Payload, []byte("still connected")) {
+					t.Fatalf("unexpected frame after setup deadline: type=%d payload=%q", frame.Type, frame.Payload)
+				}
+				return
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+	}
+}
+
+func TestNativeDirectClientSetupDeadlineRejectsLateAuthenticationOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := make(chan NativeDirectEvent, 2)
+	app := &App{ctx: ctx, nativeDirect: make(map[string]*nativeDirectClient)}
+	app.eventsEmitter = func(_ context.Context, _ string, data ...interface{}) {
+		if len(data) == 1 {
+			if event, ok := data[0].(NativeDirectEvent); ok {
+				events <- event
+			}
+		}
+	}
+	clientCtx, clientCancel := context.WithCancel(ctx)
+	client := &nativeDirectClient{
+		id: uuid.NewString(), app: app, ctx: clientCtx, cancel: clientCancel,
+		attemptTimeout: 20 * time.Millisecond,
+	}
+	app.nativeDirect[client.id] = client
+
+	client.armAttemptTimeout()
+	select {
+	case event := <-events:
+		if event.Kind != "failure" || event.Error != "native direct attempt timed out" {
+			t.Fatalf("unexpected timeout event: %+v", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("setup deadline did not fail unauthenticated client")
+	}
+	if client.acceptAuthenticatedChannel(nil) {
+		t.Fatal("authentication succeeded after setup deadline claimed the client")
+	}
+	client.fail(errors.New("duplicate failure"))
+	select {
+	case event := <-events:
+		t.Fatalf("timeout emitted more than one failure: %+v", event)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestNativeDirectClientStopCancelsSetupDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := make(chan NativeDirectEvent, 1)
+	app := &App{ctx: ctx, nativeDirect: make(map[string]*nativeDirectClient)}
+	app.eventsEmitter = func(_ context.Context, _ string, data ...interface{}) {
+		if len(data) == 1 {
+			if event, ok := data[0].(NativeDirectEvent); ok {
+				events <- event
+			}
+		}
+	}
+	clientCtx, clientCancel := context.WithCancel(ctx)
+	client := &nativeDirectClient{
+		id: uuid.NewString(), app: app, ctx: clientCtx, cancel: clientCancel,
+		attemptTimeout: 20 * time.Millisecond,
+	}
+	app.nativeDirect[client.id] = client
+
+	client.armAttemptTimeout()
+	client.stop()
+	select {
+	case event := <-events:
+		t.Fatalf("stopped client emitted timeout failure: %+v", event)
+	case <-time.After(50 * time.Millisecond):
 	}
 }

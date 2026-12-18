@@ -1,8 +1,10 @@
-import { computed, ref, type ComputedRef, type Ref } from "vue";
+import { computed, getCurrentScope, onScopeDispose, ref, type ComputedRef, type Ref } from "vue";
 
 import { isMac } from "../lib/modKey";
 import { effectiveTemplates, type QuickTemplate } from "../lib/templates";
 import type { TemplateBridge } from "../platform/types";
+
+const QUICK_TEMPLATE_SUBMIT_DELAY_MS = 150;
 
 /**
  * useQuickTemplates owns the terminal's quick-template bar state:
@@ -16,12 +18,13 @@ import type { TemplateBridge } from "../platform/types";
  * literal newline in the prompt instead of submitting. This regressed
  * twice (PR #63 fix → PR #110 delete → PR #129 re-fix) and is now
  * pinned in [[feedback_template_send_split_cr]]. Do not "simplify"
- * the setTimeout(...16) into a single sendInput call.
+ * the delayed standalone Enter into a single sendInput call. The delay must
+ * stay above Codex's 120ms paste-burst Enter suppression window.
  */
 export interface UseQuickTemplatesOpts {
   /** Send a payload down the driver SessionConnection. Called twice per
-   *  sendTemplate: once with the template text, once with "\r" after
-   *  16ms — see the module-level HARD CONSTRAINT note. */
+   *  sendTemplate: once with the template text, once with "\r" after the
+   *  paste-burst suppression window — see the module-level note. */
   send: (text: string) => void;
   /** When true, requestTemplateSend pops the confirm panel instead of
    *  sending immediately. Bound to platform.caps in the caller
@@ -101,12 +104,21 @@ export function useQuickTemplates(opts: UseQuickTemplatesOpts): UseQuickTemplate
   const templates = computed(() => loadedTemplates.value.filter(isEnabled));
   const templatesHidden = ref(false);
   const pendingTemplateConfirm = ref<QuickTemplate | null>(null);
+  const sendQueue: QuickTemplate[] = [];
+  let submitTimer: number | null = null;
 
   const templateConfirmOpen = computed(() => pendingTemplateConfirm.value !== null);
 
-  function sendTemplate(tpl: QuickTemplate): void {
-    if (!isEnabled(tpl)) return;
-    // Send the text and Enter as two separate writes one tick apart. Codex
+  function sendNextTemplate(): void {
+    let tpl: QuickTemplate | undefined;
+    do {
+      tpl = sendQueue.shift();
+    } while (tpl && !isEnabled(tpl));
+    if (!tpl) {
+      submitTimer = null;
+      return;
+    }
+    // Send the text and Enter as two separate writes. Codex
     // (and other raw-mode TUIs) treats a bundled "text\r" payload as a paste
     // — the trailing CR becomes a literal newline in the prompt instead of
     // submitting. Same fix landed on the legacy quickInput plugin in #63
@@ -114,7 +126,25 @@ export function useQuickTemplates(opts: UseQuickTemplatesOpts): UseQuickTemplate
     // QuickTemplate rewrite and was re-fixed in #129. See
     // [[feedback_template_send_split_cr]] — do not "simplify" this.
     send(tpl.text);
-    window.setTimeout(() => send("\r"), 16);
+    submitTimer = window.setTimeout(() => {
+      send("\r");
+      submitTimer = null;
+      sendNextTemplate();
+    }, QUICK_TEMPLATE_SUBMIT_DELAY_MS);
+  }
+
+  function sendTemplate(tpl: QuickTemplate): void {
+    if (!isEnabled(tpl)) return;
+    sendQueue.push(tpl);
+    if (submitTimer === null) sendNextTemplate();
+  }
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      sendQueue.length = 0;
+      if (submitTimer !== null) window.clearTimeout(submitTimer);
+      submitTimer = null;
+    });
   }
 
   function requestTemplateSend(tpl: QuickTemplate): void {

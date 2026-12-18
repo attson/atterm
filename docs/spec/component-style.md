@@ -539,7 +539,9 @@ label 最多 80 个 Unicode code point，单项 text 最多 64 KiB，集合按 G
 
 - **点击 Quick 按钮 = 直接发送**，但必须把 `text` 与 `"\r"` 分成两次
   `sendInput`，不弹预览对话框。不能合并成 `text + '\r'`，raw-mode TUI 会把
-  合并 payload 当作 paste，使 Enter 落进正文。
+  合并 payload 当作 paste，使 Enter 落进正文。正文发出后至少等待 150ms 再发
+  独立 Enter，以越过 Codex 已确认的 120ms paste-burst Enter suppression window；
+  等待期间的新 Quick 请求按触发顺序排队，保持 `text1 → Enter → text2 → Enter`。
   mobile 上靠"防误触模式" banner + `canSend` gate 防止误触发，不需要预览。
 - **桌面端 hotkey**：每个模板可配 `Mod+1` / `Alt+Shift+P` 之类字符串。
   `desktop TerminalView` 在 `document` 的 capture 阶段注册 keydown listener，

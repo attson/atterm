@@ -195,8 +195,10 @@ Race 与 fuzz 两个 job 独立；fuzz 自动发现 internal 的 `Fuzz*` target�
 - AI quick templates 测试：`desktop/frontend/src/lib/__tests__/templates.test.ts`
   覆盖 `effectiveTemplates` + 9 项默认列表的 id 稳定性；
   `SettingsTemplates.test.ts` 锁住增删改 + reset + hotkey 字段 + show-bar 开关；
-  mobile / desktop / web TerminalView 测试断言点击模板按钮**直接** `sendInput(text + '\r')`，
-  无预览对话框；desktop 还要覆盖 hotkey 解析（`Mod`/`Alt`/`Shift`+key）+ 仅 focused pane 响应
+  `useQuickTemplates.test.ts` 断言点击模板后立即发送正文、150ms 后独立发送 `\r`，
+  且连续触发按 `text1 → Enter → text2 → Enter` 串行；mobile / desktop / web
+  TerminalView 保持无预览对话框；desktop 还要覆盖 hotkey 解析
+  （`Mod`/`Alt`/`Shift`+key）+ 仅 focused pane 响应
 - 移动端模板/快捷键事件总线测试：`SettingsTemplates.test.ts` 验证保存 Quick/Snippet
   后 emit `quickTemplates:changed`；`TerminalView.test.ts` 验证共享终端订阅
   `quickTemplates:changed` / `mobile:shortcutsChanged` 后 reload bar

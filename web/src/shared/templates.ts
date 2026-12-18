@@ -1,6 +1,7 @@
 // QuickTemplate is one row of the user's quick-template list. A click on the
-// rendered button sends `text` + '\r' through SessionConnection.sendInput
-// immediately (no preview dialog). `hotkey` is desktop-only and ignored here.
+// rendered button sends `text`, then a standalone '\r' after the paste-burst
+// suppression window. Rapid triggers are serialized so one template's text
+// cannot overtake another's Enter. `hotkey` is desktop-only and ignored here.
 //
 // Mirror of desktop/frontend/src/lib/templates.ts — changes here MUST
 // be reflected there (and in desktop/quick_templates.go).

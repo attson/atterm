@@ -554,6 +554,40 @@ describe("SessionConnection direct route handover", () => {
     expect(decodeText(decodeFrame(relay.sent.at(-1)!).payload)).toBe("relay-input");
   });
 
+  test("retries a failed direct attempt for an existing Relay session", () => {
+    vi.useFakeTimers();
+    const routes: string[] = [];
+    const conn = new SessionConnection(relayEndpoint, sessionId, {
+      onRouteChange: (diagnostics) => routes.push(`${diagnostics.route}:${diagnostics.fallbackReason ?? ""}`),
+    }, {
+      remote: true,
+      preferDirect: true,
+      directEndpoint,
+      directTransportFactory: directFactory,
+    });
+
+    conn.attach();
+    const relay = FakeWebSocket.instances[0];
+    relay.open();
+    relay.emitJSON(TYPE.REPLAY_PROGRESS, { phase: "end", seq: 0 });
+    directInstances[0].fail("host_offline");
+
+    expect(routes.at(-1)).toBe("relay:host_unavailable");
+    expect(relay.readyState).toBe(FakeWebSocket.OPEN);
+
+    vi.advanceTimersByTime(30_000);
+
+    expect(directInstances).toHaveLength(2);
+    const retry = directInstances[1];
+    retry.authenticate();
+    retry.ready(0);
+    expect(routes.at(-1)).toBe("direct:");
+
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(directInstances).toHaveLength(2);
+    conn.detach();
+  });
+
   test("can enable after Relay replay and disable an active direct route", () => {
     const routes: string[] = [];
     const conn = new SessionConnection(relayEndpoint, sessionId, {

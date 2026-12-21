@@ -27,6 +27,8 @@ import { decodeTerminalOutput, supportsTerminalCompression, MAX_OUTPUT_BYTES } f
 // Canonical publishers use raw fallback whenever DEFLATE grows the block.
 // Bound the sequence, AEAD envelope, codec header and body before decryption.
 const MAX_COMPRESSED_OUT_PAYLOAD_BYTES = 8 + (1 + 24 + 16) + 5 + MAX_OUTPUT_BYTES;
+const DIRECT_RETRY_BASE_MS = 30_000;
+const DIRECT_RETRY_MAX_MS = 5 * 60_000;
 
 export interface ClosePayload {
   exit_code: number;
@@ -597,6 +599,8 @@ export class SessionConnection {
   private route = new DirectRouteTracker();
   private direct: DirectTransport | null = null;
   private directAttempted = false;
+  private directRetryTimer: number | null = null;
+  private directRetryAttempts = 0;
   private reconnectAttempts = 0;
   private reconnectTimer: number | null = null;
   private detached = false;
@@ -725,10 +729,14 @@ export class SessionConnection {
     if (this.preferDirect === enabled) return;
     this.preferDirect = enabled;
     if (enabled) {
+      this.clearDirectRetryTimer();
+      this.directRetryAttempts = 0;
       this.directAttempted = false;
       if (this.relayReplayComplete) this.maybeStartDirect();
       return;
     }
+    this.clearDirectRetryTimer();
+    this.directRetryAttempts = 0;
     const direct = this.direct;
     this.direct = null;
     direct?.close();
@@ -758,6 +766,7 @@ export class SessionConnection {
   private suspendIfIdle(): void {
     if (!this.suspendRequested || this.detached || this.transfers.busy) return;
     this.suspended = true;
+    this.clearDirectRetryTimer();
     this.relayDriverConfirmed = false;
     this.rejectPendingFSRequests(new Error("filesystem request failed: connection suspended"));
     this.rejectPendingServiceOpens(new Error("service preview failed: connection suspended"));
@@ -785,6 +794,7 @@ export class SessionConnection {
     this.suspendRequested = false;
     this.transfers.cancel();
     this.suspended = false;
+    this.clearDirectRetryTimer();
     this.rejectPendingFSRequests(new Error("filesystem request failed: connection detached"));
     this.rejectPendingServiceOpens(new Error("service preview failed: connection detached"));
     this.rejectPendingInputHistory(new Error("input history request failed: connection detached"));
@@ -1464,6 +1474,7 @@ export class SessionConnection {
       this.lastFallbackReason = directFallbackReason(error);
       this.emitRoute("relay", this.lastFallbackReason);
       logWarn("direct", "direct attempt setup failed", { sessionId: this.sessionId, error: errText(error) });
+      this.scheduleDirectRetry();
     }
   }
 
@@ -1476,6 +1487,8 @@ export class SessionConnection {
       if (!transport.sendFrame(encodeFrame(TYPE.CLAIM_DRIVER, this.sidBytes, claim))) return;
     }
     this.route.activateDirect(generation);
+    this.clearDirectRetryTimer();
+    this.directRetryAttempts = 0;
     this.emitRoute("direct");
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
@@ -1500,6 +1513,7 @@ export class SessionConnection {
     if (this.route.state === DirectRouteState.DirectConnecting || this.route.state === DirectRouteState.DirectReplay) {
       this.route.abortDirect(generation);
       this.emitRoute("relay", this.lastFallbackReason);
+      this.scheduleDirectRetry();
       return;
     }
     if (this.route.state !== DirectRouteState.DirectActive || this.detached || this.suspended) return;
@@ -1507,6 +1521,31 @@ export class SessionConnection {
     this.emitRoute("relay", this.lastFallbackReason);
     this.handlers.onStatus?.("reconnecting");
     this.openWS(fallbackGeneration);
+    this.scheduleDirectRetry();
+  }
+
+  private scheduleDirectRetry(): void {
+    if (this.directRetryTimer !== null || this.detached || this.suspended ||
+        !this.preferDirect || !this.remote || !this.relayReplayComplete) return;
+    const delay = Math.min(
+      DIRECT_RETRY_MAX_MS,
+      DIRECT_RETRY_BASE_MS * Math.pow(2, this.directRetryAttempts++),
+    );
+    this.directRetryTimer = window.setTimeout(() => {
+      this.directRetryTimer = null;
+      if (this.detached || this.suspended || !this.preferDirect || !this.remote) return;
+      if (this.route.state !== DirectRouteState.RelayAttached) {
+        this.scheduleDirectRetry();
+        return;
+      }
+      this.directAttempted = false;
+      this.maybeStartDirect();
+    }, delay);
+  }
+
+  private clearDirectRetryTimer(): void {
+    if (this.directRetryTimer !== null) window.clearTimeout(this.directRetryTimer);
+    this.directRetryTimer = null;
   }
 
   private emitRoute(route: SessionRoute, fallbackReason?: DirectFallbackReason): void {

@@ -28,9 +28,9 @@ import {
 import {
   canSendSelection,
   clampContextMenuPosition,
+  createTerminalSelectionSender,
   effectiveRemotePermission,
   isPasteAllowed,
-  prepareSendPayload,
 } from "../lib/terminalContextMenu";
 import { isCtrlVKeydownPaste, pasteFromClipboard } from "../lib/terminalPaste";
 import { pasteImageBus } from "../lib/pasteImageBus";
@@ -499,6 +499,7 @@ const searchResultIndex = ref(-1);
 const searchResultCount = ref(0);
 let conn: SessionConnection | PeerSessionConnection | null = null;
 const terminalInputSender = createDeferredInputSender();
+const terminalSelectionSender = createTerminalSelectionSender(terminalInputSender.send);
 let pluginInputSender: ((text: string) => void) | null = null;
 let snippetSessionTarget: SnippetSessionTarget | null = null;
 let isAlive = true;
@@ -2050,8 +2051,7 @@ function onSelectionSend() {
   }
   selectionPopover.value.sending = true;
   try {
-    const payload = prepareSendPayload(term.getSelection());
-    if (payload) terminalInputSender.send(payload);
+    terminalSelectionSender.sendSelection(term.getSelection());
   } finally {
     selectionPopover.value.sending = false;
     exitSelection();
@@ -2366,9 +2366,7 @@ function redrawTerminalAfterReveal() {
 function onMenuSend() {
   closeContextMenu();
   if (!term || !conn) return;
-  const payload = prepareSendPayload(term.getSelection());
-  if (payload === null) return;
-  terminalInputSender.send(payload);
+  terminalSelectionSender.sendSelection(term.getSelection());
 }
 
 function onMenuClear() {
@@ -3429,6 +3427,7 @@ onBeforeUnmount(() => {
   oscLinkController = null;
   imagePreviewDisposer?.dispose();
   imagePreviewDisposer = null;
+  terminalSelectionSender.dispose();
   conn?.detach();
   conn = null;
   terminalWriteQueue = null;

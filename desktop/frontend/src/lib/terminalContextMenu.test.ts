@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   canSendSelection,
   clampContextMenuPosition,
+  createTerminalSelectionSender,
   effectiveRemotePermission,
   isPasteAllowed,
   prepareSendPayload,
@@ -75,5 +76,63 @@ describe("terminal context menu helpers", () => {
     expect(prepareSendPayload("")).toBeNull();
     expect(prepareSendPayload("\n\n")).toBeNull();
     expect(prepareSendPayload("")).toBeNull();
+  });
+
+  it("waits past paste-burst suppression before submitting a selection", () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn();
+      const sender = createTerminalSelectionSender(send);
+
+      expect(sender.sendSelection("立即重启")).toBe(true);
+      expect(send.mock.calls).toEqual([["立即重启"]]);
+
+      vi.advanceTimersByTime(120);
+      expect(send.mock.calls).toEqual([["立即重启"]]);
+
+      vi.advanceTimersByTime(30);
+      expect(send.mock.calls).toEqual([["立即重启"], ["\r"]]);
+      sender.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("serializes selection sends so text and Enter do not interleave", () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn();
+      const sender = createTerminalSelectionSender(send);
+
+      expect(sender.sendSelection("one")).toBe(true);
+      expect(sender.sendSelection("two")).toBe(true);
+      expect(send.mock.calls).toEqual([["one"]]);
+
+      vi.advanceTimersByTime(150);
+      expect(send.mock.calls).toEqual([["one"], ["\r"], ["two"]]);
+
+      vi.advanceTimersByTime(150);
+      expect(send.mock.calls).toEqual([["one"], ["\r"], ["two"], ["\r"]]);
+      sender.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels pending selection input when disposed", () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn();
+      const sender = createTerminalSelectionSender(send);
+
+      sender.sendSelection("one");
+      sender.sendSelection("two");
+      sender.dispose();
+      vi.runAllTimers();
+
+      expect(send.mock.calls).toEqual([["one"]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

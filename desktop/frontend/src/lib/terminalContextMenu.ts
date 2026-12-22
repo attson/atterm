@@ -58,3 +58,46 @@ export function prepareSendPayload(selection: string): string | null {
   if (!normalized) return null;
   return normalized + "\r";
 }
+
+const TERMINAL_SELECTION_SUBMIT_DELAY_MS = 150;
+
+export interface TerminalSelectionSender {
+  sendSelection(selection: string): boolean;
+  dispose(): void;
+}
+
+export function createTerminalSelectionSender(send: (value: string) => void): TerminalSelectionSender {
+  const queue: string[] = [];
+  let submitTimer: number | null = null;
+
+  function sendNext(): void {
+    const payload = queue.shift();
+    if (payload === undefined) {
+      submitTimer = null;
+      return;
+    }
+
+    send(payload.slice(0, -1));
+    submitTimer = window.setTimeout(() => {
+      send("\r");
+      submitTimer = null;
+      sendNext();
+    }, TERMINAL_SELECTION_SUBMIT_DELAY_MS);
+  }
+
+  return {
+    sendSelection(selection) {
+      const payload = prepareSendPayload(selection);
+      if (payload === null) return false;
+
+      queue.push(payload);
+      if (submitTimer === null) sendNext();
+      return true;
+    },
+    dispose() {
+      queue.length = 0;
+      if (submitTimer !== null) window.clearTimeout(submitTimer);
+      submitTimer = null;
+    },
+  };
+}

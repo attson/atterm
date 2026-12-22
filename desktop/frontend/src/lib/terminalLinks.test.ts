@@ -540,6 +540,71 @@ describe("mapWrappedLogicalLine", () => {
 });
 
 describe("linkSegmentsAtBufferRow", () => {
+  it("reconstructs a parenthesized relative path hard-wrapped in a table cell", () => {
+    const path = "docs/tasks/2026-12-15/skill-slimming/production-v105/unpacked/01-precheck.sql";
+    const chunks = [
+      "docs/",
+      "tasks/2026-12-",
+      "15/skill-",
+      "slimming/",
+      "production-v105/",
+      "unpacked/01-",
+      "precheck.sql",
+    ];
+    const rows = chunks.map((chunk, index) => ({
+      text: `${" ".repeat(index === 0 ? 7 : 8)}${index === 0 ? "(" : ""}${chunk}${index === chunks.length - 1 ? ")" : ""}`,
+      wrapped: false,
+    }));
+    const buffer = fakeBuffer(rows, 40);
+
+    for (let row = 0; row < rows.length; row++) {
+      expect(linkSegmentsAtBufferRow(buffer, row, 40, 50)).toEqual([
+        expect.objectContaining({
+          row,
+          match: { start: 0, end: path.length, text: path, kind: "path", closed: true },
+        }),
+      ]);
+    }
+  });
+
+  it("does not absorb a new parenthesized path into an unclosed candidate", () => {
+    const buffer = fakeBuffer(
+      [
+        { text: "(docs/old/", wrapped: false },
+        { text: " (next/new/file.sql)", wrapped: false },
+        { text: " tail.txt)", wrapped: false },
+      ],
+      32,
+    );
+
+    expect(linkSegmentsAtBufferRow(buffer, 0, 32, 50).map((segment) => segment.match.text)).toEqual([
+      "(docs/old/",
+    ]);
+    expect(linkSegmentsAtBufferRow(buffer, 1, 32, 50).map((segment) => segment.match.text)).toEqual([
+      "next/new/file.sql",
+    ]);
+    expect(linkSegmentsAtBufferRow(buffer, 2, 32, 50)).toEqual([]);
+  });
+
+  it("keeps adjacent hard-wrapped relative paths in separate table lanes", () => {
+    const left = ["docs/", "tasks/a/", "file.sql"];
+    const right = ["src/", "modules/b/", "main.ts"];
+    const laneStart = 32;
+    const rows = left.map((chunk, index) => ({
+      text: `${`${" ".repeat(index === 0 ? 4 : 5)}${index === 0 ? "(" : ""}${chunk}${index === 2 ? ")" : ""}`.padEnd(laneStart)}${" ".repeat(index === 0 ? 0 : 1)}${index === 0 ? "(" : ""}${right[index]}${index === 2 ? ")" : ""}`,
+      wrapped: false,
+    }));
+    const cols = Math.max(...rows.map((row) => row.text.length));
+    const buffer = fakeBuffer(rows, cols);
+
+    for (let row = 0; row < rows.length; row++) {
+      expect(linkSegmentsAtBufferRow(buffer, row, cols, 50).map((segment) => segment.match)).toEqual([
+        { start: 0, end: 21, text: "docs/tasks/a/file.sql", kind: "path", closed: true },
+        { start: 0, end: 21, text: "src/modules/b/main.ts", kind: "path", closed: true },
+      ]);
+    }
+  });
+
   it("reconstructs Markdown links hard-wrapped inside adjacent table columns", () => {
     const cols = 94;
     const dev = [

@@ -273,6 +273,48 @@ describe("useTerminalLinkProvider", () => {
     }
   });
 
+  it("opens the complete relative path from any hard-wrapped table row", async () => {
+    const target = "docs/tasks/2026-12-15/skill-slimming/production-v105/unpacked/01-precheck.sql";
+    const chunks = [
+      "docs/",
+      "tasks/2026-12-",
+      "15/skill-",
+      "slimming/",
+      "production-v105/",
+      "unpacked/01-",
+      "precheck.sql",
+    ];
+    const f = makeWrappedTerm(chunks.map((chunk, index) => ({
+      text: `${" ".repeat(index === 0 ? 7 : 8)}${index === 0 ? "(" : ""}${chunk}${index === chunks.length - 1 ? ")" : ""}`,
+      wrapped: false,
+    })), 40);
+    const openLink = vi.fn().mockResolvedValue(undefined);
+    useTerminalLinkProvider({
+      term: f.term,
+      isMac: false,
+      getHomeDir: () => "",
+      openLink,
+      onError: vi.fn(),
+    });
+
+    for (let y = 1; y <= chunks.length; y++) {
+      let links: any[] | undefined;
+      f.getProvider().provideLinks(y, (result) => (links = result as any[]));
+      expect(links).toHaveLength(1);
+      expect(links![0].text).toBe(target);
+    }
+    let middleRow: any[] | undefined;
+    f.getProvider().provideLinks(4, (result) => (middleRow = result as any[]));
+    await middleRow![0].activate(new MouseEvent("click", { ctrlKey: true }));
+    expect(openLink).toHaveBeenCalledWith({
+      start: 0,
+      end: target.length,
+      text: target,
+      kind: "path",
+      closed: true,
+    });
+  });
+
   it("activate with Ctrl clears the terminal selection", async () => {
     // xterm.js starts a selection on the mousedown that leads into the
     // click; the linkProvider's activate() must clear it after opening the

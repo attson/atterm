@@ -1289,9 +1289,9 @@ test("viewer overlay has a take-control button wired to claimDriver", () => {
 });
 
 describe("TerminalView right-click send", () => {
-  test("imports the send predicate and payload helper", () => {
+  test("imports the send predicate and delayed selection sender", () => {
     expect(source).toMatch(/canSendSelection[\s\S]*from\s+["']\.\.\/lib\/terminalContextMenu["']/);
-    expect(source).toMatch(/prepareSendPayload[\s\S]*from\s+["']\.\.\/lib\/terminalContextMenu["']/);
+    expect(source).toMatch(/createTerminalSelectionSender[\s\S]*from\s+["']\.\.\/lib\/terminalContextMenu["']/);
   });
 
   test("renders a send menu item between paste and clear", () => {
@@ -1315,13 +1315,19 @@ describe("TerminalView right-click send", () => {
     );
   });
 
-  test("onMenuSend writes through SessionConnection.sendInput, not term.paste", () => {
+  test("onMenuSend delegates to the delayed selection sender, not term.paste", () => {
     expect(source).toMatch(/function\s+onMenuSend\s*\(\s*\)/);
-    expect(source).toMatch(/prepareSendPayload\s*\(/);
-    expect(source).toMatch(/conn\??\.sendInput\s*\(/);
     const sendBody = source.match(/function\s+onMenuSend\s*\([^)]*\)\s*\{[\s\S]*?\n\}/);
     expect(sendBody).not.toBeNull();
+    expect(sendBody![0]).toMatch(/terminalSelectionSender\.sendSelection\s*\(/);
     expect(sendBody![0]).not.toMatch(/term\.paste\b/);
+    expect(sendBody![0]).not.toMatch(/conn\??\.sendInput\s*\(/);
+  });
+
+  test("disposes the delayed selection sender before the terminal disconnects", () => {
+    const unmountBody = source.match(/onBeforeUnmount\(\(\)\s*=>\s*\{[\s\S]*?\n\}\);/);
+    expect(unmountBody).not.toBeNull();
+    expect(unmountBody![0]).toMatch(/terminalSelectionSender\.dispose\(\)[\s\S]*conn\?\.detach\(\)/);
   });
 });
 

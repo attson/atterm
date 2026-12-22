@@ -25,6 +25,40 @@ function links(row: number) {
 }
 
 describe("terminal links in the xterm buffer", () => {
+  it("keeps a hard-wrapped relative path whole across xterm reflow", async () => {
+    const target = "docs/tasks/2026-12-15/skill-slimming/production-v105/unpacked/01-precheck.sql";
+    const chunks = [
+      "docs/",
+      "tasks/2026-12-",
+      "15/skill-",
+      "slimming/",
+      "production-v105/",
+      "unpacked/01-",
+      "precheck.sql",
+    ];
+    const rows = chunks.map((chunk, index) =>
+      `${" ".repeat(index === 0 ? 7 : 8)}${index === 0 ? "(" : ""}${chunk}${index === chunks.length - 1 ? ")" : ""}`,
+    );
+    await render(`${rows.join("\r\n")}\r\n`, 40);
+
+    for (const width of [40, 18, 40]) {
+      term.resize(width, 24);
+      const bufferRows = term.buffer.active.baseY + term.rows;
+      const allSegments = Array.from({ length: bufferRows }, (_, row) => links(row)).flat();
+      expect([...new Set(allSegments.map((segment) => segment.match.text))]).toContain(target);
+      const segments = allSegments.filter((segment) => segment.match.text === target);
+      expect(segments.length).toBeGreaterThan(1);
+      expect(segments.every((segment) => segment.match.closed)).toBe(true);
+      expect(segments.map((segment) =>
+        term.buffer.active.getLine(segment.row)!.translateToString(
+          false,
+          segment.startCell,
+          segment.endCell,
+        )).join(""),
+      ).toBe(target);
+    }
+  });
+
   it("keeps all six three-line MR URLs independent after Chinese repository names", async () => {
     const projects = [
       ["根仓", "root", 510],

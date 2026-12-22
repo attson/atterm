@@ -10,7 +10,7 @@ export interface LinkMatch {
   /** Matched text (already trimmed of trailing punctuation). */
   text: string;
   kind: LinkKind;
-  /** The visible URL has a checked closing delimiter, not just a token boundary. */
+  /** The visible link has a checked closing delimiter, not just a token boundary. */
   closed?: boolean;
 }
 
@@ -470,20 +470,20 @@ function tokenAtColumn(line: MappedLogicalLine, column: number): number {
 
 type LineReader = (row: number) => MappedLogicalLine | undefined;
 
-function markdownSegments(
+function delimitedLinkSegments(
   firstRow: number, wanted: number, maxRows: number, read: LineReader,
 ): PhysicalLinkSegment[] {
   const out: PhysicalLinkSegment[] = [];
   for (let row = firstRow; row <= wanted;) {
     const line = read(row);
     if (!line) break;
-    for (const open of line.text.matchAll(/\((?:https?|file):\/\//g)) {
+    for (const open of line.text.matchAll(/\((?=\S)/g)) {
       const start = open.index! + 1;
       const end = tokenEnd(line.text, start);
       const prefix = line.text.slice(start, end);
-      if (closedMarkdownMatch(prefix)) continue;
+      if (closedDelimitedMatch(prefix)) continue;
 
-      for (const lane of possibleLaneStarts(line.text, start - 1)) {
+      for (const lane of possibleLaneStarts(line.text, start - 1, start)) {
         const column = columnAt(line, lane);
         const parts: LineRange[] = [{ row, line, start, end }];
         let joined = prefix;
@@ -495,13 +495,13 @@ function markdownSegments(
           if (from < 0) break;
           const to = tokenEnd(continuation.text, from);
           const token = continuation.text.slice(from, to);
-          // Stop before a fresh URL or a new "label (URL" in this column.
-          // Two spaces start another column. Query values may contain URLs.
-          if (/^\(?[a-z][a-z\d+.-]*:\/\//i.test(token) ||
-              /^ \((?:https?|file):\/\//.test(continuation.text.slice(to))) break;
+          // Stop before a fresh delimited link, URL, or another "label (target)"
+          // in this lane. Query values may still contain URLs after their key.
+          if (/^\(/.test(token) || /^[a-z][a-z\d+.-]*:\/\//i.test(token) ||
+              /^\s+\(\S/.test(continuation.text.slice(to))) break;
           parts.push({ row: next, line: continuation, start: from, end: to });
           joined += token;
-          match = closedMarkdownMatch(joined);
+          match = closedDelimitedMatch(joined);
           if (match) break;
           next += continuation.rowCount;
         }
@@ -557,9 +557,9 @@ export function linkSegmentsAtBufferRow(
       results.push(segment);
     }
   }
-  markdownSegments(first, row, maxRows, readLogical).forEach(add);
+  delimitedLinkSegments(first, row, maxRows, readLogical).forEach(add);
   if (hasWrap) {
-    markdownSegments(first, row, maxRows, (y) =>
+    delimitedLinkSegments(first, row, maxRows, (y) =>
       readRow(y) ? joinRows(y, 1, readRow) : undefined).forEach(add);
   }
   let top = row;
@@ -581,15 +581,16 @@ function tokenEnd(text: string, start: number): number {
   return end;
 }
 
-function closedMarkdownMatch(text: string): LinkMatch | undefined {
+function closedDelimitedMatch(text: string): LinkMatch | undefined {
   if (!text.includes(")")) return;
   const match = detectLinks(text).find((candidate) => candidate.start === 0);
   if (match && text[match.end] === ")") return { ...match, closed: true };
 }
 
-function possibleLaneStarts(text: string, openIndex: number): number[] {
-  // A Markdown table renderer commonly emits `!123 (https://...)` and aligns
-  // continuation rows with `!123`. Do not cross a two-space cell separator.
+function possibleLaneStarts(text: string, openIndex: number, targetIndex: number): number[] {
+  // A Markdown table renderer can align continuation rows with the target,
+  // its opening parenthesis, or an earlier cell label. Do not cross a
+  // two-space cell separator while looking for that label.
   let laneFloor = openIndex;
   let spaces = 0;
   for (let i = openIndex - 1; i >= 0; i--) {
@@ -604,9 +605,9 @@ function possibleLaneStarts(text: string, openIndex: number): number[] {
       laneFloor = i;
     }
   }
-  const starts = [openIndex];
+  const starts = [targetIndex, openIndex];
   for (let i = openIndex - 1; i >= laneFloor; i--) {
     if (!/\s/.test(text[i]) && (i === laneFloor || /\s/.test(text[i - 1]))) starts.push(i);
   }
-  return starts;
+  return [...new Set(starts)];
 }
